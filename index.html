@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8fafd" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="LexiStep 英译中单词练习">
+  <title>LexiStep · 首页</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-practice" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h.01M11 9h.01M15 9h.01M17 9h.01M7 13h.01M11 13h.01M15 13h.01M17 13h.01M8 16h8"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19V6a2 2 0 0 1 2-2h13v16H6a2 2 0 0 1 0-4h13M8 8h7m-7 4h4"/></symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8m0-5v5h-5m-3 0v4l3 2"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m-5 11h5v-5M9 20H4v-5"/></symbol>
+    <symbol id="i-contract" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4m5 11h-5v5M4 15h5v5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M10 5 6 9H3v6h3l4 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2" fill="var(--frame)"/><circle cx="15" cy="12" r="2" fill="var(--frame)"/><circle cx="9" cy="17" r="2" fill="var(--frame)"/></symbol>
+  </svg>
+  <div class="app">
+    <aside class="sidebar" aria-label="学习空间">
+      <a href="#home" class="brand" aria-label="LexiStep 首页">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span>Lexi<span class="brand-accent">Step</span></span>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
+        <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
+        <div id="module-nav" class="module-nav" hidden>
+          <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-practice"/></svg>单词练习</a>
+          <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-book"/></svg>词库</a>
+          <a class="nav-link" data-page="review" href="#review"><svg aria-hidden="true"><use href="#i-review"/></svg>错题本<span id="nav-review-count" class="nav-count" hidden></span></a>
+          <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
+        </div>
+      </nav>
+      <div class="sidebar-deck" id="sidebar-deck" hidden>
+        <p class="sidebar-label">当前词库</p>
+        <a class="deck-link" href="#vocabulary">
+          <span class="deck-icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+          <span class="deck-detail"><strong id="deck-title">GRE 词库</strong><small id="deck-count">正在读取词库</small></span>
+        </a>
+        <button class="import-button" type="button" id="import-button"><svg aria-hidden="true"><use href="#i-upload"/></svg>导入词库</button>
+      </div>
+      <footer class="sidebar-footer"><svg aria-hidden="true"><use href="#i-device"/></svg><span id="storage-label">进度保存在本机</span></footer>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <a id="practice-exit" class="text-button practice-exit" href="#words" aria-label="返回背单词" hidden>返回</a>
+        <div class="breadcrumb"><span>学习空间</span><span class="crumb-separator" aria-hidden="true">/</span><strong id="page-name">首页</strong></div>
+        <div class="top-actions">
+          <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
+          <button id="fullscreen" class="outline-button" type="button" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#i-expand"/></svg><span>全屏</span></button>
+          <button id="account-button" class="outline-button account-button" type="button" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#i-user"/></svg><span>登录</span></button>
+        </div>
+      </header>
+      <div class="storage-notice" id="storage-notice" role="status" hidden></div>
+      <section id="view" class="view" aria-label="学习内容">
+        <div class="loading" role="status">正在读取 GRE 词库…</div>
+      </section>
+      <p id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></p>
+    </main>
+  </div>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <form id="import-form">
+      <div class="dialog-heading">
+        <h2 id="import-title">导入词库</h2>
+        <button id="close-import" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <p>选择 UTF-8 编码的 CSV 文件，第一列是英文单词，第二列是中文释义。</p>
+      <label for="import-file" class="field-label">CSV 文件</label>
+      <input id="import-file" type="file" accept=".csv,text/csv" required>
+      <p class="import-error" id="import-error" aria-live="polite"></p>
+      <div class="dialog-actions"><button class="primary-button" type="submit">导入并练习</button></div>
+    </form>
+  </dialog>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="dialog-heading">
+      <h2 id="account-title">登录</h2>
+      <button id="close-account" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="account-content"></div>
+    <p id="account-status" class="account-status" role="status" aria-live="polite"></p>
+  </dialog>
+</body>
+</html>

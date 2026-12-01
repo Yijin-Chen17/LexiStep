@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { test } from 'node:test';
+import { createAccountApi } from '../server/accounts.js';
+import { createSnapshot } from '../src/study.js';
+
+const password = 'sample passphrase one';
+const replacement = 'sample passphrase two';
+const site = 'http://127.0.0.1:4173';
+
+function client(api) {
+  let cookie;
+  return {
+    get cookie() { return cookie; },
+    async call(method, path, body, { origin = site, cookieOverride = cookie } = {}) {
+      const request = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+      request.method = method;
+      request.headers = { host: '127.0.0.1:4173', origin, cookie: cookieOverride, 'content-type': 'application/json' };
+      request.socket = { remoteAddress: '127.0.0.1' };
+      const headers = {};
+      const response = {
+        setHeader(name, value) { headers[name.toLowerCase()] = value; },
+        writeHead(status) { this.status = status; },
+        end(bytes) { this.data = JSON.parse(bytes); },
+      };
+      await api.handle(request, response, `/api/${path}`);
+      if (headers['set-cookie']) cookie = headers['set-cookie'].split(';')[0];
+      return { status: response.status, data: response.data, headers };
+    },
+  };
+}
+
+test('registers separate accounts, stores private snapshots, updates nicknames and revokes sessions', async (t) => {
+  const api = createAccountApi({ database: ':memory:' });
+  t.after(api.close);
+  const first = client(api);
+  const second = client(api);
+  const anonymous = client(api);
+  assert.equal((await anonymous.call('GET', 'auth/me')).data.user, null);
+  assert.equal((await anonymous.call('PUT', 'progress', {}, { origin: 'https://example.test' })).status, 403);
+  assert.equal((await anonymous.call('PUT', 'progress', {})).status, 401);
+  const registration = await first.call('POST', 'auth/register', { username: 'ReaderA', password });
+  assert.equal(registration.status, 201);
+  assert.match(registration.headers['set-cookie'], /HttpOnly; SameSite=Strict/);
+  const idA = registration.data.user.id;
+  const idB = (await second.call('POST', 'auth/register', { username: 'ReaderB', password })).data.user.id;
+  assert.ok(idA && idB && idA !== idB);
+  const snapshot = createSnapshot();
+  snapshot.decks.gre = { offset: 17 };
+  snapshot.plan = { newWords: 15, reviews: 30, mode: 'choice', timeZone: 'Asia/Shanghai' };
+  snapshot.daily = { date: '2026-12-01', normal: 7, review: 2 };
+  assert.equal((await first.call('PUT', 'progress', { accountId: idA, revision: 0, snapshot })).data.revision, 1);
+  assert.equal((await first.call('PUT', 'progress', { accountId: idA, revision: 0, snapshot })).data.revision, 1);
+  assert.equal((await first.call('PUT', 'progress', { accountId: idA, revision: 0, snapshot: createSnapshot() })).status, 409);
+  assert.equal((await second.call('PUT', 'progress', { accountId: idA, revision: 1, snapshot })).status, 409);
+  assert.equal((await second.call('GET', 'auth/me')).data.snapshot, null);
+  const saved = (await first.call('GET', 'auth/me')).data.snapshot;
+  assert.equal(saved.decks.gre.offset, 17);
+  assert.deepEqual(saved.plan, snapshot.plan);
+  assert.deepEqual(saved.daily, snapshot.daily);
+  assert.equal((await first.call('PUT', 'auth/profile', { accountId: idA, nickname: '背词的人' })).data.user.nickname, '背词的人');
+  const stale = first.cookie;
+  assert.equal((await first.call('POST', 'auth/logout', { accountId: idA })).status, 200);
+  assert.equal((await first.call('GET', 'auth/me', undefined, { cookieOverride: stale })).data.user, null);
+  assert.equal((await first.call('POST', 'auth/login', { login: 'readera', password: 'incorrect' })).status, 401);
+  assert.equal((await first.call('POST', 'auth/login', { login: 'readera', password })).data.user.nickname, '背词的人');
+  assert.equal((await first.call('GET', 'auth/me')).data.snapshot.decks.gre.offset, 17);
+  const anotherBrowser = client(api);
+  assert.equal((await anotherBrowser.call('POST', 'auth/login', { login: 'readera', password })).status, 200);
+  const beforeChange = first.cookie;
+  assert.equal((await first.call('PUT', 'auth/password', { accountId: idA, currentPassword: password, password: replacement })).status, 200);
+  assert.notEqual(first.cookie, beforeChange);
+  assert.equal((await anotherBrowser.call('GET', 'auth/me')).data.user, null);
+  assert.equal((await first.call('GET', 'auth/me')).data.user.username, 'ReaderA');
+  assert.equal((await second.call('GET', 'auth/me')).data.user.username, 'ReaderB');
+});
+
+test('verifies registration and password reset codes through the configured mail adapter', async (t) => {
+  const messages = [];
+  let time = 1_000_000;
+  const api = createAccountApi({ database: ':memory:', now: () => time, sendEmail: async (...info) => { messages.push(info); } });
+  t.after(api.close);
+  const user = client(api);
+  const email = 'student@example.test';
+  assert.equal((await user.call('GET', 'auth/me')).data.emailVerification, true);
+  assert.equal((await user.call('POST', 'auth/send-code', { email, purpose: 'register' })).status, 200);
+  assert.equal((await user.call('POST', 'auth/send-code', { email, purpose: 'register' })).status, 429);
+  assert.equal(messages.length, 1);
+  const [recipient, registrationCode, purpose] = messages[0];
+  assert.equal(recipient, email);
+  assert.equal(purpose, 'register');
+  const body = { email, username: 'student', password };
+  const wrong = registrationCode === '123456' ? '000000' : '123456';
+  assert.equal((await user.call('POST', 'auth/register', { ...body, code: wrong })).status, 400);
+  assert.equal((await user.call('POST', 'auth/register', { ...body, code: registrationCode })).status, 201);
+  assert.equal((await user.call('POST', 'auth/register', { ...body, username: 'student2', code: registrationCode })).status, 409);
+  assert.equal((await user.call('POST', 'auth/send-code', { email, purpose: 'reset' })).status, 200);
+  time += 11 * 60_000;
+  assert.equal((await user.call('POST', 'auth/reset-password', { email, code: messages[1][1], password: replacement })).status, 400);
+  assert.equal((await user.call('POST', 'auth/send-code', { email, purpose: 'reset' })).status, 200);
+  assert.equal((await user.call('POST', 'auth/reset-password', { email, code: messages[2][1], password: replacement })).status, 200);
+  assert.equal((await user.call('GET', 'auth/me')).data.user, null);
+  assert.equal((await user.call('POST', 'auth/login', { login: email, password: replacement })).status, 200);
+});
+
+test('persists account sessions and study data across server restarts', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'lexistep-auth-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const database = join(directory, 'test.sqlite');
+  const api = createAccountApi({ database, origin: 'https://lexistep.example.test' });
+  const browser = client(api);
+  const config = { origin: 'https://lexistep.example.test' };
+  let id;
+  try {
+    const result = await browser.call('POST', 'auth/register', { username: 'persistent', password }, config);
+    assert.match(result.headers['set-cookie'], /; Secure$/);
+    id = result.data.user.id;
+    assert.equal((await browser.call('PUT', 'progress', { accountId: id, revision: 0, snapshot: createSnapshot() }, config)).status, 200);
+  } finally {
+    api.close();
+  }
+  const restarted = createAccountApi({ database, origin: config.origin });
+  try {
+    const result = await client(restarted).call('GET', 'auth/me', undefined, { cookieOverride: browser.cookie });
+    assert.equal(result.data.user.id, id);
+    assert.equal(result.data.revision, 1);
+  } finally {
+    restarted.close();
+  }
+});

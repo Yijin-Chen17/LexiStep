@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { isCorrect, makeChoices, normalizeAnswer, readVocabulary } from '../src/vocabulary.js';
+import {
+  BUILTIN_ID, createProgress, createSnapshot, dailyAllowance, dailyProgress, parseSnapshot,
+  restoreProgress, settleDailyQuestion, settleQuestion, startRound, validatePlan,
+} from '../src/study.js';
+
+function makeDeck(words) {
+  return { words, eligible: words.filter((word) => word.keys.size) };
+}
+
+const gre = makeDeck(readVocabulary(readFileSync(new URL('../gre-words1300.csv', import.meta.url), 'utf8')));
+const wordById = new Map(gre.words.map((word) => [word.id, word]));
+
+function submit(round, automatic, manual = null, source = 'text') {
+  round.feedback = { source, automatic, manual, selected: null };
+}
+
+function restore(saved) {
+  const snapshot = createSnapshot();
+  snapshot.decks[BUILTIN_ID] = saved;
+  const raw = JSON.stringify(snapshot);
+  return restoreProgress(parseSnapshot(raw).decks[BUILTIN_ID], gre);
+}
+
+test('reads the complete GRE CSV and preserves multiline records and missing definitions', () => {
+  assert.equal(gre.words.length, 1278);
+  assert.equal(gre.eligible.length, 1275);
+  assert.deepEqual(gre.words.filter((word) => !word.keys.size).map((word) => word.id), ['saturnalia', 'scotch', 'stoic']);
+  assert.deepEqual(wordById.get('additive').lines, ['n. 添加剂，添加物', 'adj. 附加的； 加法的']);
+  assert.equal(wordById.get('acclivity').lines.length, 1);
+});
+
+test('matches whole recorded senses with format normalization only', () => {
+  const acclivity = wordById.get('acclivity');
+  for (const answer of ['向上的斜坡', ' 上斜！ ', '　上　斜　']) assert.equal(isCorrect(answer, acclivity), true, answer);
+  for (const answer of ['上坡', '斜坡', '下坡', '上斜；向上的斜坡', '', '！　。', '上斜＋']) assert.equal(isCorrect(answer, acclivity), false, answer);
+  assert.equal(isCorrect('好奇的', wordById.get('inquisitive')), true);
+  assert.equal(isCorrect('好奇', wordById.get('inquisitive')), false);
+  assert.equal(isCorrect('峭壁的边缘', wordById.get('brink')), true);
+  assert.equal(isCorrect('边缘', wordById.get('brink')), false);
+  const [formula] = readVocabulary('term,definition\nformula,字符Ａ');
+  assert.equal(isCorrect('字符A', formula), true);
+});
+
+test('imports quoted CSV with a BOM and a header, and rejects broken input', () => {
+  const words = readVocabulary('\ufeff英文单词,中文释义\r\nSage,"n. 智者，贤人\r\nadj. 明智的"\r\nsage,"n. ""鼠尾草"""\r\n');
+  assert.equal(words.length, 1);
+  assert.deepEqual(words[0].lines, ['n. 智者，贤人', 'adj. 明智的', 'n. "鼠尾草"']);
+  for (const csv of ['', 'word,definition', 'broken', 'broken,yes', 'broken,"未闭合', 'broken,"内容"错误', 'broken,释义,多余列']) {
+    assert.throws(() => readVocabulary(csv), Error, csv);
+  }
+});
+
+test('generates four unique options and one valid answer for every GRE word', () => {
+  for (const word of gre.eligible) {
+    const choices = makeChoices(word, gre.eligible, () => 0.5);
+    assert.equal(choices.length, 4, word.term);
+    assert.equal(choices.filter((choice) => choice.correct).length, 1, word.term);
+    assert.equal(new Set(choices.map((choice) => normalizeAnswer(choice.label))).size, 4, word.term);
+    for (const choice of choices) assert.equal(isCorrect(choice.label, word), choice.correct, word.term);
+  }
+});
+
+test('falls back to available choices and excludes recorded alternative meanings', () => {
+  const words = readVocabulary('first,n. 对；正确\nsecond,adj. 正确；合适\nthird,n. 是');
+  const options = makeChoices(words[0], words, () => 0.5);
+  assert.equal(options.length, 3);
+  assert.ok(options.some((choice) => choice.label === '合适'));
+  assert.ok(!options.some((choice) => choice.label === '正确'));
+  assert.deepEqual(makeChoices(words[0], [words[0]]), []);
+});
+
+test('settles final human judgments once and advances the next 20-question round', () => {
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'round-1');
+  assert.equal(round.queue.length, 20);
+  submit(round, false, true);
+  assert.equal(progress.offset, 0);
+  assert.equal(settleQuestion(progress, 'normal', 'stale-round', 0), false);
+  assert.equal(settleQuestion(progress, 'normal', 'round-1', 0), true);
+  assert.equal(settleQuestion(progress, 'normal', 'round-1', 0), false);
+  assert.deepEqual(progress.mistakes, []);
+  submit(round, true, false);
+  assert.equal(settleQuestion(progress, 'normal', 'round-1', 1, 12), true);
+  assert.deepEqual(progress.mistakes, [{ id: 'declivity', count: 1, lastAt: 12 }]);
+  for (let index = 2; index < 20; index += 1) {
+    submit(round, true);
+    assert.equal(settleQuestion(progress, 'normal', 'round-1', index), true);
+  }
+  assert.equal(round.results.filter(Boolean).length, 19);
+  assert.equal(progress.offset, 20);
+  assert.equal(startRound(progress, 'normal', gre, 'round-2').queue[0], gre.eligible[20].id);
+});
+
+test('restores drafts, stable choices, and pending manual grades before committing', () => {
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'restore-1');
+  round.input = '上坡';
+  round.choices = makeChoices(gre.eligible[0], gre.eligible, () => 0.5);
+  assert.equal(restore(progress).normal.input, '上坡');
+  assert.deepEqual(restore(progress).normal.choices, round.choices);
+  submit(round, false, true);
+  const restored = restore(progress);
+  assert.deepEqual(restored.normal.feedback, round.feedback);
+  assert.equal(settleQuestion(restored, 'normal', 'restore-1', 0), true);
+  assert.deepEqual(restore(restored).normal.results, [true]);
+  assert.equal(settleQuestion(restored, 'normal', 'restore-1', 0), false);
+});
+
+test('records viewed answers and keeps review and normal positions independent', () => {
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'normal');
+  submit(round, false, null, 'shown');
+  settleQuestion(progress, 'normal', 'normal', 0, 100);
+  const review = startRound(progress, 'review', gre, 'review');
+  assert.deepEqual(review.queue, ['acclivity']);
+  submit(review, false, true);
+  settleQuestion(progress, 'review', 'review', 0, 200);
+  assert.equal(progress.offset, 1);
+  assert.deepEqual(progress.normal.results, [false]);
+  assert.deepEqual(progress.mistakes, []);
+});
+
+test('clamps restored data and rejects an unsupported snapshot version', () => {
+  assert.throws(() => parseSnapshot('{"version":0}'));
+  const progress = restoreProgress({ offset: 9000, normal: { id: 'bad', queue: ['stoic'], results: [] }, mistakes: [{ id: 'stoic', count: 3, lastAt: 0 }] }, gre);
+  assert.equal(progress.normal, null);
+  assert.equal(progress.offset, gre.eligible.length);
+  assert.deepEqual(progress.mistakes, []);
+});
+
+test('covers the remaining GRE words and restarts only on request', () => {
+  const progress = createProgress();
+  progress.offset = 1260;
+  const round = startRound(progress, 'normal', gre, 'last-round');
+  assert.equal(round.queue.length, 15);
+  for (let index = 0; index < 15; index += 1) {
+    submit(round, true);
+    assert.equal(settleQuestion(progress, 'normal', round.id, index), true);
+  }
+  assert.equal(progress.offset, 1275);
+  assert.equal(startRound(progress, 'normal', gre, 'beyond-end'), null);
+  assert.equal(startRound(progress, 'normal', gre, 'restart', true).queue[0], 'acclivity');
+  assert.equal(progress.offset, 0);
+});
+
+test('restores different vocabulary decks without mixing results or drafts', () => {
+  const id = `csv-${'1'.repeat(64)}`;
+  const csv = 'word,definition\none,一\ntwo,二';
+  const imported = makeDeck(readVocabulary(csv));
+  const snapshot = createSnapshot();
+  snapshot.activeDeck = id;
+  snapshot.imports[id] = { name: 'Numbers', csv };
+  snapshot.decks[id] = createProgress();
+  snapshot.decks[BUILTIN_ID] = createProgress();
+  startRound(snapshot.decks[id], 'normal', imported, 'imported-round').input = '一';
+  startRound(snapshot.decks[BUILTIN_ID], 'normal', gre, 'gre-round').input = '上斜';
+  const stored = parseSnapshot(JSON.stringify(snapshot));
+  assert.equal(stored.activeDeck, id);
+  assert.equal(restoreProgress(stored.decks[id], imported).normal.input, '一');
+  assert.equal(restoreProgress(stored.decks[BUILTIN_ID], gre).normal.input, '上斜');
+});
+
+const shanghaiPlan = { newWords: 2, reviews: 1, mode: 'choice', timeZone: 'Asia/Shanghai' };
+const beforeMidnight = Date.parse('2026-12-01T15:59:59Z');
+const afterMidnight = Date.parse('2026-12-01T16:00:00Z');
+
+test('validates setup, persists it, and keeps legacy study data when setup is missing', () => {
+  const snapshot = createSnapshot();
+  snapshot.decks.gre = { offset: 27, mistakes: [{ id: 'acclivity', count: 1, lastAt: beforeMidnight }] };
+  delete snapshot.plan;
+  delete snapshot.daily;
+  const legacy = parseSnapshot(JSON.stringify(snapshot));
+  assert.equal(legacy.plan, null);
+  assert.equal(restoreProgress(legacy.decks.gre, gre).offset, 27);
+  assert.deepEqual(validatePlan(shanghaiPlan), shanghaiPlan);
+  assert.equal(validatePlan({ ...shanghaiPlan, newWords: 0 }), null);
+  assert.equal(validatePlan({ ...shanghaiPlan, reviews: 0 }).reviews, 0);
+  assert.equal(validatePlan({ ...shanghaiPlan, reviews: 1.5 }), null);
+  assert.equal(validatePlan({ ...shanghaiPlan, timeZone: 'Neverland/Elsewhere' }), null);
+  const configured = parseSnapshot(JSON.stringify({ ...snapshot, plan: shanghaiPlan }));
+  assert.deepEqual(configured.plan, shanghaiPlan);
+});
+
+test('enforces one new-word quota across decks, counting once when the answer is finalized', () => {
+  const snapshot = { ...createSnapshot(), plan: shanghaiPlan };
+  const first = createProgress();
+  const round = startRound(first, 'normal', gre, 'limited', false, dailyAllowance(snapshot, 'normal', beforeMidnight));
+  assert.equal(round.queue.length, 2);
+  submit(round, false, true);
+  assert.equal(dailyProgress(snapshot, beforeMidnight).normal, 0);
+  assert.equal(settleDailyQuestion(snapshot, first, 'normal', round.id, 0, beforeMidnight), true);
+  assert.equal(settleDailyQuestion(snapshot, first, 'normal', round.id, 0, beforeMidnight), false);
+  const second = createProgress();
+  const other = startRound(second, 'normal', gre, 'other-deck', false, dailyAllowance(snapshot, 'normal', beforeMidnight));
+  assert.equal(other.queue.length, 1);
+  submit(other, false, null, 'shown');
+  assert.equal(settleDailyQuestion(snapshot, second, 'normal', other.id, 0, beforeMidnight), true);
+  submit(round, true);
+  assert.equal(settleDailyQuestion(snapshot, first, 'normal', round.id, 1, beforeMidnight), false);
+  assert.equal(first.offset, 1);
+  assert.equal(dailyAllowance(snapshot, 'review', beforeMidnight), 1);
+});
+
+test('resets local daily quotas at midnight and resumes the saved round', () => {
+  const snapshot = { ...createSnapshot(), plan: shanghaiPlan };
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'overnight');
+  for (let index = 0; index < 2; index += 1) {
+    submit(round, true);
+    assert.equal(settleDailyQuestion(snapshot, progress, 'normal', round.id, index, beforeMidnight), true);
+  }
+  assert.equal(dailyAllowance(snapshot, 'normal', beforeMidnight), 0);
+  assert.equal(dailyProgress(snapshot, beforeMidnight).date, '2026-12-01');
+  assert.equal(dailyProgress(snapshot, afterMidnight).date, '2026-12-02');
+  assert.equal(dailyAllowance(snapshot, 'normal', afterMidnight), 2);
+  submit(round, true);
+  assert.equal(settleDailyQuestion(snapshot, progress, 'normal', round.id, 2, afterMidnight), true);
+  assert.equal(dailyProgress(snapshot, afterMidnight).normal, 1);
+  assert.equal(progress.offset, 3);
+});
+
+test('applies goal changes without losing answers, wrong words, or already used quota', () => {
+  const snapshot = { ...createSnapshot(), plan: shanghaiPlan };
+  const progress = createProgress();
+  progress.mistakes = [{ id: 'acclivity', count: 3, lastAt: beforeMidnight }];
+  const review = startRound(progress, 'review', gre, 'review');
+  review.input = '上斜';
+  submit(review, true);
+  snapshot.plan = { ...shanghaiPlan, reviews: 0 };
+  assert.equal(settleDailyQuestion(snapshot, progress, 'review', review.id, 0, beforeMidnight), false);
+  assert.equal(review.input, '上斜');
+  assert.equal(progress.mistakes.length, 1);
+  snapshot.plan = shanghaiPlan;
+  assert.equal(settleDailyQuestion(snapshot, progress, 'review', review.id, 0, beforeMidnight), true);
+  assert.equal(progress.mistakes.length, 0);
+  assert.equal(dailyAllowance(snapshot, 'review', beforeMidnight), 0);
+  assert.equal(dailyAllowance(snapshot, 'normal', beforeMidnight), 2);
+  assert.deepEqual(parseSnapshot(JSON.stringify(snapshot)).daily, snapshot.daily);
+});
