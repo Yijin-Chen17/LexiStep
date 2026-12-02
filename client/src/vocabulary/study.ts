@@ -1,6 +1,6 @@
 import { isCorrect, normalizeAnswer, personalMeaning, withPersonalMeanings } from './vocabulary.ts';
 import { dueReviews, nextMemory, PLANNING_DAYS, reviewLoad, studyDay } from './review.ts';
-import { finishRecall, isLearningWord, LEARNING_BATCH_SIZE, startLearning } from './learning.ts';
+import { addLearningWords, finishRecall, isLearningWord, LEARNING_BATCH_SIZE, startLearning } from './learning.ts';
 import type { LearningBatch, LearningWord } from './learning.ts';
 
 import { PLAN_DEFAULTS, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
@@ -207,7 +207,7 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
   let learning: LearningBatch | null = null;
   if (isRecord(batch) && isSafeInteger(batch.step) && batch.step >= 0 && isInteger(batch.target) && batch.target >= 1 &&
       batch.target <= PLAN_LIMITS.repetitions && Array.isArray(batch.items) && batch.items.length > 0 &&
-      batch.items.length <= LEARNING_BATCH_SIZE && batch.items.every(isLearningWord) &&
+      batch.items.length <= deck.eligible.length - offset && batch.items.every(isLearningWord) &&
       batch.items.every((item, index) => item.id === deck.eligible[offset + index]?.id)) {
     const batchMode = batch.mode === 'choice' ? 'choice' : 'text';
     const prompt = restoreRound(batch.prompt, terms, batchMode, 1);
@@ -240,7 +240,11 @@ export function learningAllowance(snapshot: StudySnapshot, now = Date.now()) {
 }
 
 export function beginLearning(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number, restart = false) {
-  if (progress.learning || !snapshot.plan) return progress.learning;
+  if (!snapshot.plan) return progress.learning;
+  if (progress.learning) {
+    refillLearning(snapshot, progress, deck, now);
+    return progress.learning;
+  }
   const size = Math.min(LEARNING_BATCH_SIZE, learningAllowance(snapshot, now));
   if (!size) return null;
   if (restart) progress.offset = 0;
@@ -251,7 +255,20 @@ export function beginLearning(snapshot: StudySnapshot, progress: VocabularyProgr
   return progress.learning;
 }
 
-export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProgress, item: LearningWord, word: VocabularyWord, now: number) {
+export function refillLearning(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number) {
+  const batch = progress.learning;
+  if (!batch) return false;
+  const active = batch.items.filter((item) => item.stage !== 'mastered').length;
+  const count = Math.min(LEARNING_BATCH_SIZE - active, learningAllowance(snapshot, now));
+  if (count <= 0) return false;
+  const start = progress.offset + batch.items.length;
+  const ids = deck.eligible.slice(start, start + count).map((word) => word.id);
+  if (!ids.length) return false;
+  addLearningWords(batch, ids);
+  return true;
+}
+
+export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProgress, item: LearningWord, word: VocabularyWord, now: number, deck?: VocabularyDeck) {
   const batch = progress.learning;
   const prompt = batch?.prompt;
   if (!snapshot.plan?.reviews || !dailyAllowance(snapshot, 'normal', now) || !batch || !prompt?.feedback ||
@@ -274,10 +291,12 @@ export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProg
     const prior = progress.learnedToday?.date === day.date ? progress.learnedToday.ids : [];
     progress.learnedToday = { date: day.date, ids: [...new Set([...prior, item.id])] };
     scheduleMemory(snapshot, progress, item.id, true, now);
-    if (batch.items.every((entry) => entry.stage === 'mastered')) {
-      progress.offset += batch.items.length;
-      progress.learning = null;
+    while (batch.items[0]?.stage === 'mastered') {
+      batch.items.shift();
+      progress.offset += 1;
     }
+    if (deck) refillLearning(snapshot, progress, deck, now);
+    if (!batch.items.length) progress.learning = null;
   }
   return true;
 }

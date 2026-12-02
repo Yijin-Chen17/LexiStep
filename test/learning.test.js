@@ -86,3 +86,42 @@ test('retains a completed test attempt and only appends newly learned words afte
   assert.deepEqual(quiz.results, [true]);
   assert.deepEqual(openDailyQuiz(stored, terms, now + 86_400_000).results, []);
 });
+
+test('refills a rolling pool after out-of-order mastery and restores it without duplicates', () => {
+  const many = readVocabulary(Array.from({ length: 16 }, (_, i) => `word${String.fromCharCode(97 + i)},释义${i}`).join('\n'));
+  const large = { id: 'gre', name: 'Large', words: many, eligible: many, byId: new Map(many.map((word) => [word.id, word])) };
+  const snapshot = { ...createSnapshot(), plan: { ...plan, newWords: 16, repetitions: 2 } };
+  const progress = snapshot.decks.gre = createProgress();
+  const batch = beginLearning(snapshot, progress, large, now);
+  assert.equal(batch.items.length, 10);
+  const item = batch.items[4];
+  item.stage = 'checkpoint';
+  batch.prompt = newPrompt('checkpoint', [item.id], 'text');
+  batch.prompt.input = '释义4';
+  batch.prompt.feedback = { source: 'text', automatic: true, manual: null, selected: null };
+  assert.equal(settleLearning(snapshot, progress, item, many[4], now, large), true);
+  assert.equal(batch.items.filter((entry) => entry.stage !== 'mastered').length, 10);
+  assert.equal(batch.items.at(-1).id, many[10].id);
+  assert.equal(progress.offset, 0);
+  const restoredSnapshot = parseSnapshot(JSON.stringify(snapshot));
+  const restored = restoreProgress(restoredSnapshot.decks.gre, large);
+  assert.equal(restored.learning.items.length, 11);
+  assert.equal(new Set(restored.learning.items.map((entry) => entry.id)).size, 11);
+  assert.equal(restored.learning.items[4].stage, 'mastered');
+});
+
+test('migrates old default repetitions once while preserving later explicit settings', () => {
+  const legacy = { ...createSnapshot(), plan: { ...plan, repetitions: 3 } };
+  delete legacy.learningVersion;
+  const progress = legacy.decks.gre = createProgress();
+  progress.learning = { items: [{ id: words[0].id, stage: 'recall', streak: 1, dueStep: 2, dueTime: now }],
+    step: 1, target: 3, mode: 'text', prompt: null };
+  const migrated = parseSnapshot(JSON.stringify(legacy));
+  assert.equal(migrated.plan.repetitions, 2);
+  assert.equal(restoreProgress(migrated.decks.gre, deck).learning.target, 2);
+  migrated.plan.repetitions = 3;
+  migrated.decks.gre.learning.target = 3;
+  const reloaded = parseSnapshot(JSON.stringify(migrated));
+  assert.equal(reloaded.plan.repetitions, 3);
+  assert.equal(restoreProgress(reloaded.decks.gre, deck).learning.target, 3);
+});
