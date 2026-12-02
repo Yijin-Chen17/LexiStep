@@ -1,7 +1,9 @@
-import { isCorrect, normalizeAnswer } from './vocabulary.ts';
+import { isCorrect, normalizeAnswer, personalMeaning, withPersonalMeanings } from './vocabulary.ts';
 import { dueReviews, nextMemory, PLANNING_DAYS, reviewLoad, studyDay } from './review.ts';
+import { finishRecall, isLearningWord, LEARNING_BATCH_SIZE, startLearning } from './learning.ts';
+import type { LearningBatch, LearningWord } from './learning.ts';
 
-import { PLAN_DEFAULTS } from '../../../shared/study-snapshot.ts';
+import { PLAN_DEFAULTS, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 
 import type { AnswerMode, DailyStudy, PracticeKind, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isFiniteNumber, isInteger, isRecord, isSafeInteger } from '../../../shared/validation.ts';
@@ -9,7 +11,7 @@ import type { WordMemory } from './review.ts';
 import type { VocabularyDeck, VocabularyWord, WordChoice } from './vocabulary.ts';
 
 export type WordFeedback =
-  { source: 'text'; automatic: boolean; manual: boolean | null; selected: null } |
+  { source: 'text'; automatic: boolean; manual: boolean | null; selected: null; saveMeaning?: boolean } |
   { source: 'choice'; automatic: boolean; manual: null; selected: number } |
   { source: 'shown'; automatic: false; manual: null; selected: null };
 
@@ -36,12 +38,15 @@ export interface VocabularyProgress {
   review: StudyRound | null;
   mistakes: Mistake[];
   memory: WordMemory[] | null;
+  learning: LearningBatch | null;
+  learnedToday: { date: string; ids: string[] } | null;
+  meanings: Record<string, string[]>;
 }
 
 const ROUND_SIZE = 20;
 
 export function createProgress(): VocabularyProgress {
-  return { mode: 'text', offset: 0, normal: null, review: null, mistakes: [], memory: [] };
+  return { mode: 'text', offset: 0, normal: null, review: null, mistakes: [], memory: [], learning: null, learnedToday: null, meanings: {} };
 }
 
 export function dailyProgress(snapshot: StudySnapshot, now: Date | number = new Date()): DailyStudy {
@@ -111,20 +116,30 @@ export function settleDailyQuestion(snapshot: StudySnapshot, progress: Vocabular
   if (kind === 'review' && !progress.memory?.some((record) => record.id === id && record.dueDay <= today)) return false;
   if (!round || id === undefined || !remaining || !settleQuestion(progress, kind, roundId, index, now)) return false;
   snapshot.daily = { ...daily, [kind]: daily[kind] + 1 };
+  scheduleMemory(snapshot, progress, id, round.results[index], now);
+  return true;
+}
+
+function scheduleMemory(snapshot: StudySnapshot, progress: VocabularyProgress, id: string, correct: boolean, now: number) {
+  if (!snapshot.plan) return;
+  const today = studyDay(dailyProgress(snapshot, now).date);
   progress.memory ??= [];
   const memoryIndex = progress.memory.findIndex((record) => record.id === id);
   const previous = progress.memory[memoryIndex];
   const load = reviewLoad(snapshot.decks, today, previous);
-  const record = nextMemory(id, previous, round.results[index], today, snapshot.plan.reviews,
+  const record = nextMemory(id, previous, correct, today, snapshot.plan.reviews,
     load, dailyAllowance(snapshot, 'review', now));
   if (previous) progress.memory[memoryIndex] = record;
   else progress.memory.push(record);
-  return true;
 }
 
-function restoreRound(round: unknown, terms: ReadonlyMap<string, VocabularyWord>, defaultMode: AnswerMode): StudyRound | null {
+export function newPrompt(id: string, queue: string[], mode: AnswerMode): StudyRound {
+  return { id, queue, results: [], input: '', choices: null, feedback: null, mode };
+}
+
+export function restoreRound(round: unknown, terms: ReadonlyMap<string, VocabularyWord>, defaultMode: AnswerMode, limit = ROUND_SIZE): StudyRound | null {
   if (!isRecord(round) || typeof round.id !== 'string' || !Array.isArray(round.queue) || !round.queue.length ||
-      round.queue.length > ROUND_SIZE || new Set(round.queue).size !== round.queue.length ||
+      round.queue.length > limit || new Set(round.queue).size !== round.queue.length ||
       !round.queue.every((id: unknown): id is string => typeof id === 'string' && terms.has(id)) || !Array.isArray(round.results) ||
       round.results.length > round.queue.length || !round.results.every((result: unknown) => typeof result === 'boolean')) return null;
   const word = terms.get(round.queue[round.results.length]);
@@ -142,6 +157,7 @@ function restoreRound(round: unknown, terms: ReadonlyMap<string, VocabularyWord>
     if (saved.source === 'text' && normalizeAnswer(input)) {
       const manual = typeof saved.manual === 'boolean' ? saved.manual : null;
       feedback = { source: 'text', automatic: isCorrect(input, word), manual, selected: null };
+      if (manual === true && saved.saveMeaning === true) feedback.saveMeaning = true;
     } else if (saved.source === 'choice' && choices && isInteger(saved.selected) && choices[saved.selected]) {
       feedback = { source: 'choice', automatic: choices[saved.selected].correct, manual: null, selected: saved.selected };
     } else if (saved.source === 'shown') {
@@ -154,7 +170,17 @@ function restoreRound(round: unknown, terms: ReadonlyMap<string, VocabularyWord>
 
 export function restoreProgress(saved: unknown, deck: VocabularyDeck): VocabularyProgress {
   if (!isRecord(saved)) return createProgress();
-  const terms = new Map(deck.eligible.map((word) => [word.id, word]));
+  const meanings: VocabularyProgress['meanings'] = {};
+  if (isRecord(saved.meanings)) for (const [id, values] of Object.entries(saved.meanings)) {
+    if (!deck.byId.has(id) || !Array.isArray(values)) continue;
+    const unique = new Map<string, string>();
+    for (const value of values as unknown[]) {
+      const meaning = typeof value === 'string' ? personalMeaning(value) : null;
+      if (meaning) unique.set(normalizeAnswer(meaning), meaning);
+    }
+    if (unique.size) Object.defineProperty(meanings, id, { value: [...unique.values()], enumerable: true, writable: true, configurable: true });
+  }
+  const terms = new Map(deck.eligible.map((word) => [word.id, withPersonalMeanings(word, Object.hasOwn(meanings, word.id) ? meanings[word.id] : [])]));
   const mistakes: unknown[] = Array.isArray(saved.mistakes) ? saved.mistakes : [];
   const entries = new Map<string, Mistake>();
   for (const item of mistakes) {
@@ -173,14 +199,87 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
       memory.set(id, { id, lastDay, dueDay, stability });
     }
   }
+  const offset = isInteger(saved.offset) ? Math.max(0, Math.min(saved.offset, terms.size)) : 0;
+  const learned = saved.learnedToday;
+  const learnedToday = isRecord(learned) && typeof learned.date === 'string' && Array.isArray(learned.ids)
+    ? { date: learned.date, ids: [...new Set(learned.ids.filter((id: unknown): id is string => typeof id === 'string' && terms.has(id)))] } : null;
+  const batch = saved.learning;
+  let learning: LearningBatch | null = null;
+  if (isRecord(batch) && isSafeInteger(batch.step) && batch.step >= 0 && isInteger(batch.target) && batch.target >= 1 &&
+      batch.target <= PLAN_LIMITS.repetitions && Array.isArray(batch.items) && batch.items.length > 0 &&
+      batch.items.length <= LEARNING_BATCH_SIZE && batch.items.every(isLearningWord) &&
+      batch.items.every((item, index) => item.id === deck.eligible[offset + index]?.id)) {
+    const batchMode = batch.mode === 'choice' ? 'choice' : 'text';
+    const prompt = restoreRound(batch.prompt, terms, batchMode, 1);
+    const active = batch.items.find((item) => item.id === prompt?.queue[0]);
+    learning = { items: batch.items, step: batch.step, target: batch.target, mode: batchMode,
+      prompt: prompt && !prompt.results.length && (active?.stage === 'recall' || active?.stage === 'checkpoint') ? prompt : null };
+  }
   return {
     mode,
-    offset: isInteger(saved.offset) ? Math.max(0, Math.min(saved.offset, terms.size)) : 0,
+    offset,
     normal: restoreRound(saved.normal, terms, mode),
     review: restoreRound(saved.review, terms, mode),
     mistakes: [...entries.values()],
     memory: savedMemory ? [...memory.values()] : null,
+    learning, learnedToday, meanings,
   };
+}
+
+export function wordForPractice(progress: VocabularyProgress, word: VocabularyWord) {
+  return withPersonalMeanings(word, Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : []);
+}
+
+export function learningAllowance(snapshot: StudySnapshot, now = Date.now()) {
+  let reserved = 0;
+  for (const entry of Object.values(snapshot.decks)) {
+    if (!isRecord(entry) || !isRecord(entry.learning) || !Array.isArray(entry.learning.items)) continue;
+    reserved += entry.learning.items.filter((item: unknown) => isLearningWord(item) && item.stage !== 'mastered').length;
+  }
+  return Math.max(0, newWordAllowance(snapshot, now) - reserved);
+}
+
+export function beginLearning(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number, restart = false) {
+  if (progress.learning || !snapshot.plan) return progress.learning;
+  const size = Math.min(LEARNING_BATCH_SIZE, learningAllowance(snapshot, now));
+  if (!size) return null;
+  if (restart) progress.offset = 0;
+  const ids = deck.eligible.slice(progress.offset, progress.offset + size).map((word) => word.id);
+  if (!ids.length) return null;
+  progress.normal = null;
+  progress.learning = startLearning(ids, snapshot.plan.repetitions ?? PLAN_DEFAULTS.repetitions, snapshot.plan.mode);
+  return progress.learning;
+}
+
+export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProgress, item: LearningWord, word: VocabularyWord, now: number) {
+  const batch = progress.learning;
+  const prompt = batch?.prompt;
+  if (!snapshot.plan?.reviews || !dailyAllowance(snapshot, 'normal', now) || !batch || !prompt?.feedback ||
+      item.id !== word.id || item.id !== prompt.queue[0] || !batch.items.includes(item) ||
+      (item.stage !== 'recall' && item.stage !== 'checkpoint')) return false;
+  const feedback = prompt.feedback;
+  const correct = feedback.manual ?? feedback.automatic;
+  if (feedback.source === 'text' && feedback.manual === true && feedback.saveMeaning) {
+    const meaning = personalMeaning(prompt.input);
+    if (meaning && !isCorrect(meaning, wordForPractice(progress, word))) {
+      const previous = Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : [];
+      progress.meanings = { ...progress.meanings, [word.id]: [...previous, meaning] };
+    }
+  }
+  const mastered = finishRecall(batch, item, correct, now);
+  if (!correct) markMistake(progress, word.id, now);
+  if (mastered) {
+    const day = dailyProgress(snapshot, now);
+    snapshot.daily = { ...day, normal: day.normal + 1 };
+    const prior = progress.learnedToday?.date === day.date ? progress.learnedToday.ids : [];
+    progress.learnedToday = { date: day.date, ids: [...new Set([...prior, item.id])] };
+    scheduleMemory(snapshot, progress, item.id, true, now);
+    if (batch.items.every((entry) => entry.stage === 'mastered')) {
+      progress.offset += batch.items.length;
+      progress.learning = null;
+    }
+  }
+  return true;
 }
 
 export function pruneReviewRound(progress: VocabularyProgress, today: number) {
@@ -208,7 +307,7 @@ export function startRound(progress: VocabularyProgress, kind: PracticeKind, dec
     ? deck.eligible.slice(progress.offset, progress.offset + size).map((word) => word.id)
     : dueReviews(progress, today).slice(0, size).map((item) => item.id);
   if (!queue.length) return null;
-  const round: StudyRound = { id, queue, results: [], input: '', choices: null, feedback: null, mode: progress.mode };
+  const round = newPrompt(id, queue, progress.mode);
   progress[kind] = round;
   return round;
 }
@@ -225,13 +324,15 @@ export function settleQuestion(progress: VocabularyProgress, kind: PracticeKind,
   if (kind === 'normal') progress.offset += 1;
 
   const mistakeIndex = progress.mistakes.findIndex((item) => item.id === id);
-  if (!correct) {
-    const count = mistakeIndex < 0 ? 1 : progress.mistakes[mistakeIndex].count + 1;
-    const entry = { id, count, lastAt: now };
-    if (mistakeIndex < 0) progress.mistakes.push(entry);
-    else progress.mistakes[mistakeIndex] = entry;
-  } else if (kind === 'review' && mistakeIndex >= 0) {
+  if (!correct) markMistake(progress, id, now);
+  else if (kind === 'review' && mistakeIndex >= 0) {
     progress.mistakes.splice(mistakeIndex, 1);
   }
   return true;
+}
+
+function markMistake(progress: VocabularyProgress, id: string, now: number) {
+  const index = progress.mistakes.findIndex((item) => item.id === id);
+  if (index < 0) progress.mistakes.push({ id, count: 1, lastAt: now });
+  else progress.mistakes[index] = { id, count: progress.mistakes[index].count + 1, lastAt: now };
 }

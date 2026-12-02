@@ -1,14 +1,16 @@
-import { isCorrect, makeChoices, normalizeAnswer, readVocabulary } from '../vocabulary/vocabulary.ts';
+import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabulary } from '../vocabulary/vocabulary.ts';
 import { BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
-  dailyAllowance, dailyProgress, initializeReviewHistory, newWordAllowance, pruneReviewRound,
-  restoreProgress, settleDailyQuestion, startRound,
+  beginLearning, dailyAllowance, dailyProgress, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
+  restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
 } from '../vocabulary/study.ts';
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
+import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
+import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
 import { greRouteInfo, mountGre } from '../gre/page.ts';
 
-import type { AnswerMode, DailyStudy, PracticeKind, StudyPlan, StudySnapshot } from '../../../shared/study-snapshot.ts';
+import type { AnswerMode, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { errorMessage, isRecord } from '../../../shared/validation.ts';
 import type { StudyRound, VocabularyProgress, WordFeedback } from '../vocabulary/study.ts';
 import type { VocabularyDeck, VocabularyWord } from '../vocabulary/vocabulary.ts';
@@ -28,7 +30,7 @@ const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
-const pageNames = { home: '首页', words: '背单词', practice: '单词练习', vocabulary: '词库', review: '错题本', settings: '学习设置' };
+const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置' };
 const pageSize = 20;
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
@@ -51,6 +53,9 @@ let visibleDate = '';
 let savingPlan = false;
 let greMount: AbortController | undefined;
 let greRoute = '';
+let learningTimer: number | undefined;
+let quizRound: StudyRound | null = null;
+type WordFlow = 'learn' | 'review' | 'quiz';
 
 function icon(name: string) {
   return `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -121,7 +126,8 @@ async function flushAccountProgress() {
 
 function hasStudy(data: StudySnapshot) {
   return Object.keys(data.imports).length > 0 || Object.values(data.decks).some((item) => isRecord(item) && (
-    item.offset || (Array.isArray(item.mistakes) && item.mistakes.length) ||
+    item.offset || isRecord(item.learning) || isRecord(item.learnedToday) ||
+    (isRecord(item.meanings) && Object.keys(item.meanings).length) || (Array.isArray(item.mistakes) && item.mistakes.length) ||
     (isRecord(item.normal) && (item.normal.input || item.normal.feedback)) ||
     (isRecord(item.review) && Array.isArray(item.review.results) && item.review.results.length)
   ));
@@ -211,6 +217,7 @@ function navigate(page: string, focusAnswer = false) {
 
 function updatePage(focusAnswer = false) {
   if (!initialized || savingPlan) return;
+  window.clearTimeout(learningTimer);
   const route = location.hash.slice(1);
   const gre = greRouteInfo(route);
   if (gre && greRoute === route && greMount && !greMount.signal.aborted) return;
@@ -227,7 +234,7 @@ function updatePage(focusAnswer = false) {
   currentPage = page;
   const inside = page !== 'home' && !gre;
   const setup = inside && !snapshot.plan;
-  const practice = page === 'practice' && !setup;
+  const practice = (page === 'practice' || page === 'quiz') && !setup;
   const focused = practice || !!gre?.practice;
   if (!focused && app.classList.contains('is-practicing')) {
     document.documentElement.classList.remove('focus-layout');
@@ -237,7 +244,7 @@ function updatePage(focusAnswer = false) {
   practiceExit.hidden = !focused;
   practiceExit.href = gre?.back ?? '#words';
   if (snapshot.plan) prepareReviewHistory();
-  const title = gre ? 'GRE 刷题' : setup ? '初始学习设置' : practice && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
+  const title = gre ? 'GRE 刷题' : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
   element(document, '#page-name').textContent = title;
   document.title = `LexiStep · ${title}`;
   element(document, '#module-nav').hidden = !inside || setup;
@@ -280,15 +287,33 @@ function updateSidebar() {
   badge.textContent = String(progress.mistakes.length);
 }
 
-function beginRound(kind: PracticeKind, restart = false) {
-  const plan = snapshot.plan;
-  if (!plan) return null;
+function beginReview() {
+  if (!snapshot.plan) return null;
   const now = Date.now();
-  const limit = kind === 'normal' ? newWordAllowance(snapshot, now) : dailyAllowance(snapshot, 'review', now);
   const today = studyDay(dailyProgress(snapshot, now).date);
-  const round = startRound(progress, kind, deck, `${now}-${++roundSequence}`, restart, limit, today);
-  if (round) round.mode = plan.mode;
+  const round = startRound(progress, 'review', deck, `${now}-${++roundSequence}`, false, dailyAllowance(snapshot, 'review', now), today);
+  if (round) round.mode = snapshot.plan.mode;
   return round;
+}
+
+function quizTerms(date: string) {
+  const terms = new Map<string, VocabularyWord>();
+  for (const [id, saved] of Object.entries(snapshot.decks)) {
+    if (!isRecord(saved) || !isRecord(saved.learnedToday) || saved.learnedToday.date !== date) continue;
+    let sourceDeck;
+    try { sourceDeck = getDeck(id); } catch { continue; }
+    if (!sourceDeck) continue;
+    const source = id === deck.id ? progress : restoreProgress(saved, sourceDeck);
+    for (const wordId of source.learnedToday?.ids ?? []) {
+      const base = sourceDeck.byId.get(wordId);
+      if (!base) continue;
+      const word = wordForPractice(source, base);
+      const prior = terms.get(word.id);
+      terms.set(word.id, prior ? { ...prior, keys: new Set([...prior.keys, ...word.keys]),
+        lines: [...new Set([...prior.lines, ...word.lines])], senses: [...prior.senses, ...word.senses] } : word);
+    }
+  }
+  return terms;
 }
 
 function rate(correct: number, answered: number) {
@@ -319,17 +344,22 @@ function renderWords() {
   if (!plan) return renderPlanSettings(true);
   const now = Date.now();
   const day = dailyProgress(snapshot, now);
-  const newLeft = newWordAllowance(snapshot, now);
+  const newLeft = learningAllowance(snapshot, now);
+  const learned = quizTerms(day.date);
+  const quiz = isRecord(snapshot.quiz) && snapshot.quiz.date === day.date && isRecord(snapshot.quiz.round) ? snapshot.quiz.round : null;
+  const tested = quiz && Array.isArray(quiz.results) ? quiz.results.length : 0;
   const reviewLeft = dailyAllowance(snapshot, 'review', now);
   const today = studyDay(day.date);
   const due = reviewLoad(snapshot.decks, today).due;
   const withinLimit = Math.min(due, reviewLeft);
   const reviewDeck = withinLimit ? nextReviewDeck(today) : null;
-  const pending = progress.normal && progress.normal.results.length < progress.normal.queue.length;
+  const pending = progress.learning;
+  const canLearn = plan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (!!pending || !!newLeft);
   const deckDone = progress.offset >= deck.eligible.length;
   const newCaption = day.normal >= plan.newWords ? '今日新词目标已完成'
     : !plan.reviews ? '复习上限为 0，已暂停安排新词'
-    : !newLeft ? '复习安排较满，暂缓学习新词'
+    : pending ? '继续当前批次的记忆与复测'
+    : !newLeft ? '今日新词额度已分配或复习安排较满'
     : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, deck.eligible.length - progress.offset)} 个新词`;
   const reviewCaption = !plan.reviews ? '已暂停每日复习'
     : !due ? '今天没有到期单词' : due > reviewLeft ? `${due} 个到期，今天还可复习 ${withinLimit} 个` : `${due} 个到期待复习`;
@@ -338,24 +368,31 @@ function renderWords() {
       <a class="outline-button" href="#settings">${icon('settings')}学习设置</a></header>
     <div class="day-grid">
       <section class="day-panel" aria-labelledby="new-label">
-        <div class="day-label">${icon('book')}<h2 id="new-label">新词</h2></div>
+        <div class="day-label">${icon('book')}<h2 id="new-label">学习</h2></div>
         <p class="day-number">${day.normal} <span>/ ${plan.newWords} 词</span></p>
         <progress aria-label="今日新词进度" max="${plan.newWords}" value="${Math.min(day.normal, plan.newWords)}"></progress>
         <p class="day-caption">${newCaption}</p>
-        <button class="primary-button" type="button" data-action="${deckDone ? 'restart-dashboard' : 'study-new'}" ${newLeft ? '' : 'disabled'}>${deckDone ? '重新学习词库' : pending ? '继续新词' : '学习新词'}</button>
+        <button class="primary-button" type="button" data-action="${deckDone ? 'restart-dashboard' : 'study-new'}" ${canLearn ? '' : 'disabled'}>${deckDone ? '重新学习词库' : pending ? '继续学习' : '学习新词'}</button>
+        <div class="day-review">
+          <div class="day-label">${icon('review')}<h3>间隔复习</h3></div>
+          <p class="day-number">${day.review} <span>/ ${plan.reviews} 词</span></p>
+          <progress aria-label="今日复习进度" max="${plan.reviews || 1}" value="${Math.min(day.review, plan.reviews)}"></progress>
+          <p class="day-caption">${reviewCaption}</p>
+          <button class="outline-button" type="button" data-action="review" ${reviewDeck ? '' : 'disabled'}>${reviewDeck && reviewDeck !== deck.id ? '复习其他词库' : '开始复习'}</button>
+        </div>
       </section>
-      <section class="day-panel" aria-labelledby="review-label">
-        <div class="day-label">${icon('review')}<h2 id="review-label">复习</h2></div>
-        <p class="day-number">${day.review} <span>/ ${plan.reviews} 词</span></p>
-        <progress aria-label="今日复习进度" max="${plan.reviews || 1}" value="${Math.min(day.review, plan.reviews)}"></progress>
-        <p class="day-caption">${reviewCaption}</p>
-        <button class="outline-button" type="button" data-action="review" ${reviewDeck ? '' : 'disabled'}>${reviewDeck && reviewDeck !== deck.id ? '复习其他词库' : '开始复习'}</button>
+      <section class="day-panel" aria-labelledby="quiz-label">
+        <div class="day-label">${icon('practice')}<h2 id="quiz-label">今日检测</h2></div>
+        <p class="day-number">${tested} <span>/ ${learned.size} 词</span></p>
+        <progress aria-label="今日检测进度" max="${learned.size || 1}" value="${tested}"></progress>
+        <p class="day-caption">${learned.size ? '检测今天学会的词，每词一次。' : '学会第一个词后即可开始。'}</p>
+        <button class="outline-button" type="button" data-action="quiz" ${learned.size ? '' : 'disabled'}>${tested >= learned.size && learned.size ? '查看检测结果' : tested ? '继续检测' : '开始检测'}</button>
       </section>
     </div>
     <section class="active-book" aria-labelledby="active-book-label"><div><h2 id="active-book-label">当前词库</h2><p id="active-book-name"></p></div>
       <a class="outline-button" href="#vocabulary">查看词库</a></section>
   </div>`;
-  element(view, '#active-book-name').textContent = `${deck.name} · 已练习 ${progress.offset} / ${deck.eligible.length} 个词`;
+  element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${progress.offset + (progress.learning?.items.filter((item) => item.stage === 'mastered').length ?? 0)} / ${deck.eligible.length} 个词`;
 }
 
 function renderPlanSettings(first: boolean) {
@@ -368,6 +405,8 @@ function renderPlanSettings(first: boolean) {
         <input id="daily-new" name="newWords" type="number" value="${plan.newWords}" min="1" max="${PLAN_LIMITS.newWords}" step="1" required aria-describedby="daily-new-hint"></div>
       <div class="plan-field"><div><label for="daily-reviews">每日复习上限</label><p id="daily-reviews-hint">安排到期日时会参考这个数量。填 0 可暂停复习和新词。</p></div>
         <input id="daily-reviews" name="reviews" type="number" value="${plan.reviews}" min="0" max="${PLAN_LIMITS.reviews}" step="1" required aria-describedby="daily-reviews-hint"></div>
+      <div class="plan-field"><div><label for="repetitions">每词连续答对次数</label><p id="repetitions-hint">达到次数后安排一次延迟复测。修改后从下一批新词生效。</p></div>
+        <input id="repetitions" type="number" value="${plan.repetitions ?? PLAN_DEFAULTS.repetitions}" min="1" max="${PLAN_LIMITS.repetitions}" step="1" required aria-describedby="repetitions-hint"></div>
       <div class="plan-field"><div><label for="default-mode">默认答题方式</label><p id="default-mode-hint">开始新一轮时使用。作答前仍可在练习中切换。</p></div>
         <select id="default-mode" name="mode" aria-describedby="default-mode-hint"><option value="text">中文输入</option><option value="choice">选择释义</option></select></div>
       <p class="plan-time" id="plan-time"></p>
@@ -386,7 +425,7 @@ function renderPlanSettings(first: boolean) {
     const submit = element<HTMLButtonElement>(form, '[type="submit"]');
     if (submit.disabled) return;
     const nextPlan = validatePlan({ newWords: element<HTMLInputElement>(form, '#daily-new').valueAsNumber,
-      reviews: element<HTMLInputElement>(form, '#daily-reviews').valueAsNumber, mode: mode.value, timeZone });
+      reviews: element<HTMLInputElement>(form, '#daily-reviews').valueAsNumber, mode: mode.value, timeZone, repetitions: element<HTMLInputElement>(form, '#repetitions').valueAsNumber });
     const error = element(form, '#plan-error');
     if (!nextPlan) {
       error.textContent = '请填写有效的每日新词数和复习上限。';
@@ -415,44 +454,140 @@ function renderPlanSettings(first: boolean) {
   });
 }
 
+function wordFlow(): WordFlow {
+  return currentPage === 'quiz' ? 'quiz' : snapshot.practiceKind === 'review' ? 'review' : 'learn';
+}
+
+function activePrompt() {
+  const flow = wordFlow();
+  return flow === 'quiz' ? quizRound : flow === 'review' ? progress.review : progress.learning?.prompt ?? null;
+}
+
+function renderCompletion(title: string, detail: string, actions = '<a class="primary-button" href="#words">返回背单词</a>') {
+  view.innerHTML = `<div class="practice-page"><div class="exercise completion">
+    <h1 id="completion-title" tabindex="-1">${title}</h1><p>${detail}</p>
+    <div class="answer-actions">${actions}</div>
+  </div></div>`;
+  element(view, '#completion-title').focus({ preventScroll: true });
+}
+
 function renderPractice(focusAnswer = false) {
+  window.clearTimeout(learningTimer);
   const plan = snapshot.plan;
   if (!plan) return renderPlanSettings(true);
-  const kind = snapshot.practiceKind;
+  const flow = wordFlow();
   const now = Date.now();
   const day = dailyProgress(snapshot, now);
-  const today = studyDay(day.date);
-  const allowance = kind === 'normal' ? newWordAllowance(snapshot, now) : dailyAllowance(snapshot, 'review', now);
   visibleDate = day.date;
-  if (kind === 'review' && pruneReviewRound(progress, today)) persist();
-  let round = progress[kind];
-  if (!round) {
-    round = beginRound(kind);
-    if (round && (!account || accountSaved !== null)) persist();
-  }
   composing = false;
-  const word = allowance && round ? deck.byId.get(round.queue[round.results.length]) : undefined;
-  if (word && round?.mode === 'choice' && round.choices === null) {
-    round.choices = makeChoices(word, deck.eligible);
-    persist();
+  if (flow === 'learn') {
+    if (!plan.reviews || !dailyAllowance(snapshot, 'normal', now)) {
+      return renderCompletion('学习暂告一段落', plan.reviews ? '已达到今日新词目标。未完成的词会保留在当前批次。' : '复习上限为 0，已暂停新词学习。');
+    }
+    const batch = progress.learning;
+    if (!batch) {
+      const available = learningAllowance(snapshot, now);
+      const done = progress.offset >= deck.eligible.length;
+      const next = available ? `<button class="primary-button" type="button" data-action="${done ? 'restart-dashboard' : 'study-new'}">${done ? '重新学习词库' : '学习下一批'}</button>` : '';
+      return renderCompletion(done ? '本词库已学完' : '可以休息一下',
+        available ? '继续学习，或回到背单词首页开始今日检测。' : '今日新词额度已分配，或复习安排较满。',
+        `${next}<a class="outline-button" href="#words">返回背单词</a>`);
+    }
+    const item = selectLearningWord(batch, now);
+    if (!item) {
+      const next = Math.min(...batch.items.filter((word) => word.stage !== 'mastered').map((word) => word.dueTime));
+      const seconds = Math.max(1, Math.ceil((next - now) / 1000));
+      renderCompletion('等待下一次回想', `下一题最多 ${seconds} 秒后出现。也可以返回首页，稍后继续。`);
+      learningTimer = window.setTimeout(() => renderPractice(true), Math.max(1, next - now));
+      return;
+    }
+    const base = deck.byId.get(item.id);
+    if (!base) return renderCompletion('词库中找不到当前单词', '返回背单词首页后可以重新选择词库。');
+    const word = wordForPractice(progress, base);
+    if (item.stage === 'intro') {
+      view.innerHTML = `<div class="practice-page"><div class="exercise">
+        <h1 class="word" id="word" lang="en" tabindex="-1"></h1>
+        <div class="practice-intro"><div class="definition" id="definition"></div>
+          <div class="answer-actions"><button class="primary-button" type="button" data-action="remember">记住了，开始练习</button></div>
+        </div></div></div>`;
+      setPromptTitle(word);
+      element(view, '#definition').append(...definitionLines(word));
+      const remember = element(view, '[data-action="remember"]');
+      remember.addEventListener('click', () => {
+        rememberWord(batch, item, Date.now());
+        persist();
+        renderPractice(true);
+      }, { once: true });
+      if (focusAnswer) remember.focus({ preventScroll: true });
+      return;
+    }
+    if (!batch.prompt) {
+      batch.prompt = newPrompt(`${now}-${++roundSequence}`, [word.id], batch.mode);
+      persist();
+    }
+    const label = item.stage === 'checkpoint' ? '延迟复测' : `连续答对 ${item.streak} / ${batch.target}`;
+    return renderWordPrompt(batch.prompt, word, flow, label, deck.eligible, focusAnswer);
   }
-  const answered = round?.results.length ?? 0;
-  const correct = round?.results.filter(Boolean).length ?? 0;
-  const choices = round?.choices;
-  const usingChoices = !!word && round?.mode === 'choice' && !!choices?.length;
-  const feedback = round?.feedback;
 
-  view.innerHTML = `<div class="practice-page">
-    ${word && round ? renderExercise(round, usingChoices) + renderPracticeOptions(round, kind, day, correct, plan) : renderCompletion(kind, answered, correct, allowance, today)}
-  </div>`;
-  if (!word || !round) {
-    if (focusAnswer) view.querySelector<HTMLElement>('#completion-title')?.focus();
+  if (flow === 'quiz') {
+    const terms = quizTerms(day.date);
+    const before = JSON.stringify(snapshot.quiz);
+    quizRound = openDailyQuiz(snapshot, terms, now);
+    if (quizRound && before !== JSON.stringify(snapshot.quiz)) persist();
+    if (!quizRound) return renderCompletion('今日暂无检测题', '学会第一个词后，就可以检测今天学过的词。');
+    const { queue, results } = quizRound;
+    const word = terms.get(queue[results.length]);
+    if (word) return renderWordPrompt(quizRound, word, flow, `${results.length + 1} / ${queue.length}`,
+      [...terms.values(), ...deck.eligible], focusAnswer);
+    const correct = results.filter(Boolean).length;
+    renderCompletion('今日检测完成', `答对 ${correct} / ${results.length} 词 · 正确率 ${rate(correct, results.length)}`);
+    const missed = queue.filter((_, index) => results[index] === false).map((id) => terms.get(id)?.term);
+    if (missed.length) {
+      const list = document.createElement('p');
+      list.className = 'quiz-missed';
+      list.textContent = `未答对 ${missed.join('、')}`;
+      element(view, '.answer-actions').before(list);
+    }
     return;
   }
 
+  const today = studyDay(day.date);
+  const allowance = dailyAllowance(snapshot, 'review', now);
+  if (pruneReviewRound(progress, today)) persist();
+  const previous = progress.review;
+  const round = previous ?? beginReview();
+  if (!previous && round) persist();
+  const base = allowance && round ? deck.byId.get(round.queue[round.results.length]) : undefined;
+  if (base && round) {
+    return renderWordPrompt(round, wordForPractice(progress, base), flow,
+      `${day.review} / ${plan.reviews} 词 · 正确率 ${rate(round.results.filter(Boolean).length, round.results.length)}`, deck.eligible, focusAnswer);
+  }
+  const answered = round?.results.length ?? 0;
+  const detail = answered ? `本轮答对 ${round?.results.filter(Boolean).length} / ${answered} 词` : '返回背单词首页查看学习计划。';
+  const more = allowance && reviewLoad(snapshot.decks, today).due
+    ? '<button class="primary-button" type="button" data-action="review">继续复习</button>' : '';
+  renderCompletion(!allowance ? '已达到今日复习上限' : more ? '本轮复习完成' : '今日到期单词已复习完', detail,
+    `${more}<a class="outline-button" href="#words">返回背单词</a>`);
+}
+
+function setPromptTitle(word: VocabularyWord) {
   const title = element(view, '#word');
   title.textContent = word.term;
   title.style.setProperty('--word-size', `${Math.min(8, 110 / Math.max(1, word.term.length))}vw`);
+}
+
+function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlow, status: string, candidates: VocabularyWord[], focusAnswer: boolean) {
+  if (round.mode === 'choice' && round.choices === null && !round.feedback) {
+    round.choices = makeChoices(word, candidates);
+    persist();
+  }
+  const choices = round.choices;
+  const feedback = round.feedback;
+  const usingChoices = round.mode === 'choice' && !!choices?.length;
+  view.innerHTML = `<div class="practice-page practice-${flow}">
+    ${renderExercise(round, usingChoices, flow, word, status)}${renderPracticeOptions(round, flow)}
+  </div>`;
+  setPromptTitle(word);
   const input = view.querySelector<HTMLInputElement>('#answer');
   if (input) {
     input.value = round.input;
@@ -489,23 +624,17 @@ function renderPractice(focusAnswer = false) {
   if (focusAnswer) focusPractice();
 }
 
-function renderPracticeOptions(round: StudyRound, kind: PracticeKind, day: DailyStudy, correct: number, plan: StudyPlan) {
-  const answered = round.results.length;
-  const review = kind === 'review';
+function renderPracticeOptions(round: StudyRound, flow: WordFlow) {
+  if (flow === 'quiz' && round.feedback) return '';
   const canSpeak = 'speechSynthesis' in window;
   return `<footer class="practice-footer"><details class="practice-options">
     <summary>练习选项</summary>
     <div class="practice-options-panel">
-      <dl class="practice-stats">
-        <div><dt>本轮进度</dt><dd>${answered + 1} / ${round.queue.length}</dd></div>
-        <div><dt>${review ? '今日复习' : '今日新词'}</dt><dd>${day[kind]} / ${review ? plan.reviews : plan.newWords}</dd></div>
-        <div><dt>正确率</dt><dd>${rate(correct, answered)}</dd></div>
-      </dl>
       ${round.feedback ? '' : `<div class="practice-option-actions" role="group" aria-label="答题方式">
         <button type="button" data-mode="text" aria-pressed="${round.mode === 'text'}">${icon('practice')}中文输入</button>
         <button type="button" data-mode="choice" aria-pressed="${round.mode === 'choice'}">${icon('grid')}选择释义</button>
       </div>`}
-      ${!round.feedback || canSpeak ? `<div class="practice-option-actions">
+      ${flow !== 'quiz' && (!round.feedback || canSpeak) ? `<div class="practice-option-actions">
         ${canSpeak ? `<button type="button" data-action="speak">${icon('volume')}播放发音</button>` : ''}
         ${round.feedback ? '' : `<button type="button" data-action="show">${icon('eye')}查看答案</button>`}
       </div>` : ''}
@@ -513,7 +642,7 @@ function renderPracticeOptions(round: StudyRound, kind: PracticeKind, day: Daily
   </details></footer>`;
 }
 
-function renderExercise(round: StudyRound, usingChoices: boolean) {
+function renderExercise(round: StudyRound, usingChoices: boolean, flow: WordFlow, word: VocabularyWord, status: string) {
   const feedback = round.feedback;
   const form = `<form id="answer-form" novalidate>
     ${round.mode === 'choice' ? '<p class="mode-note">当前词库的可区分释义较少，本题使用中文输入。</p>' : ''}
@@ -522,11 +651,13 @@ function renderExercise(round: StudyRound, usingChoices: boolean) {
     <button type="submit" class="answer-submit" aria-label="检查答案" title="检查答案（Enter）"><span aria-hidden="true">↵</span></button></div>
     <p class="answer-error" id="answer-error" aria-live="polite"></p>
   </form>`;
+  const canSave = flow === 'learn' && !!personalMeaning(round.input) && !isCorrect(round.input, word);
   return `<div class="exercise">
+    <p class="practice-stage">${status}</p>
     <h1 class="word" id="word" lang="en" tabindex="-1"></h1>
     <div class="answer-panel">
-      ${usingChoices ? renderChoices(round) : feedback ? '' : form}
-      ${feedback ? renderFeedback(feedback) : ''}
+      ${feedback && flow === 'quiz' ? '' : usingChoices ? renderChoices(round) : feedback ? '' : form}
+      ${feedback ? renderFeedback(feedback, flow, canSave) : ''}
     </div>
   </div>`;
 }
@@ -541,7 +672,8 @@ function renderChoices({ choices, feedback }: StudyRound) {
   }).join('')}</ol>`;
 }
 
-function renderFeedback(feedback: WordFeedback) {
+function renderFeedback(feedback: WordFeedback, flow: WordFlow, canSave: boolean) {
+  const canJudge = feedback.source === 'text' && (flow !== 'quiz' || !feedback.automatic);
   const automaticLabel = feedback.source === 'text'
     ? (feedback.automatic ? '匹配词库释义' : '未匹配词库释义')
     : (feedback.source === 'shown' ? '已查看答案' : (feedback.automatic ? '选择正确' : '选择有误'));
@@ -550,12 +682,14 @@ function renderFeedback(feedback: WordFeedback) {
   return `<section class="feedback ${status}" aria-labelledby="feedback-title">
     <h3 class="feedback-title" id="feedback-title">${icon(feedback.source === 'shown' ? 'eye' : feedback.automatic ? 'check' : 'close')}${automaticLabel}</h3>
     <p class="submitted-answer" id="submitted-answer" hidden></p>
-    <p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>
+    ${flow !== 'quiz' || canJudge ? '<p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>' : ''}
     <div class="feedback-actions">
-      ${feedback.source === 'text' ? `<div class="judge" role="group" aria-label="人工判断">
+      ${canJudge ? `<div class="judge" role="group" aria-label="人工判断">
         <p>本题判定 <strong>${effective ? '正确' : '错误'}</strong>${feedback.manual === null ? ' · 自动' : ' · 人工'}</p>
         <div class="judge-buttons"><button type="button" class="outline-button" data-judge="true" aria-pressed="${feedback.manual === true}">算对</button>
         <button type="button" class="outline-button" data-judge="false" aria-pressed="${feedback.manual === false}">算错</button></div>
+        ${canSave && feedback.source === 'text' && feedback.manual === true
+          ? `<label class="meaning-toggle"><input type="checkbox" role="switch" id="save-meaning" ${feedback.saveMeaning ? 'checked' : ''}>加入我的释义</label>` : ''}
       </div>` : ''}
       <button type="button" class="primary-button" data-action="next">下一题</button>
     </div>
@@ -569,7 +703,7 @@ function fillFeedback(round: StudyRound, word: VocabularyWord, feedback: WordFee
     submitted.hidden = false;
     submitted.textContent = `你的答案 ${answer}`;
   }
-  element(view, '#definition').append(...definitionLines(word));
+  view.querySelector('#definition')?.append(...definitionLines(word));
 }
 
 function definitionLines(word: VocabularyWord) {
@@ -581,33 +715,8 @@ function definitionLines(word: VocabularyWord) {
   });
 }
 
-function renderCompletion(kind: PracticeKind, answered: number, correct: number, allowance: number, today: number) {
-  const done = kind === 'normal' && progress.offset >= deck.eligible.length;
-  const crowded = kind === 'normal' && !allowance && dailyAllowance(snapshot, 'normal') > 0;
-  const limitReached = !allowance;
-  const reviewReady = dailyAllowance(snapshot, 'review') > 0 && reviewLoad(snapshot.decks, today).due > 0;
-  let headline = '本轮练习完成';
-  if (limitReached && !snapshot.plan?.reviews) headline = '每日复习已暂停';
-  else if (crowded) headline = '复习安排较满，暂缓新词';
-  else if (limitReached) headline = kind === 'normal' ? '今日新词目标已完成' : '已达到今日复习上限';
-  else if (done) headline = '全库练习完成';
-  else if (kind === 'review' && !reviewReady) headline = '今日到期单词已复习完';
-  let next = '<a class="primary-button" href="#words">返回背单词</a>';
-  if ((kind === 'review' || crowded) && reviewReady) next = `<button class="primary-button" type="button" data-action="review">${answered && kind === 'review' ? '继续复习' : '开始复习'}</button>`;
-  else if (kind === 'normal' && !limitReached) next = `<button class="primary-button" type="button" data-action="${done ? 'restart' : 'continue'}">${done ? '重新练习词库' : '开始下一轮'}</button>`;
-  return `<div class="exercise completion">
-    <span class="completion-icon">${icon('check')}</span>
-    <h1 id="completion-title" tabindex="-1">${headline}</h1>
-    ${answered ? `<p>本轮已答 ${answered} 题 · 答对 ${correct} 题 · 答错 ${answered - correct} 题 · 正确率 ${rate(correct, answered)}</p>` : ''}
-    <div class="answer-actions">
-      ${next}
-      <a class="outline-button" href="#${limitReached ? 'settings' : 'review'}">${limitReached ? '学习设置' : '查看错题本'}</a>
-    </div>
-  </div>`;
-}
-
 function focusPractice() {
-  const target = view.querySelector<HTMLElement>('#answer, [data-action="next"], [data-choice]:not(:disabled)') ?? view.querySelector<HTMLElement>('#word');
+  const target = view.querySelector<HTMLElement>('#answer, [data-action="next"], [data-action="remember"], [data-choice]:not(:disabled)') ?? view.querySelector<HTMLElement>('#word');
   target?.focus();
 }
 
@@ -620,7 +729,7 @@ function showFeedback(round: StudyRound | null, feedback: WordFeedback) {
 }
 
 function selectChoice(index: number) {
-  const round = progress[snapshot.practiceKind];
+  const round = activePrompt();
   const choice = view.querySelector(`[data-choice="${index}"]:not(:disabled)`);
   if (choice && round?.choices?.[index]) showFeedback(round, { source: 'choice', automatic: round.choices[index].correct, manual: null, selected: index });
 }
@@ -672,7 +781,8 @@ function renderRows() {
     ? [...progress.mistakes].sort((first, second) => second.lastAt - first.lastAt).map((item) => deck.byId.get(item.id))
     : deck.words;
   const searchTerm = query.trim().normalize('NFKC').toLowerCase();
-  const items = source.filter((word): word is VocabularyWord => !!word && (word.id.includes(searchTerm) || word.lines.some((line) => line.normalize('NFKC').toLowerCase().includes(searchTerm))));
+  const items = source.filter((word): word is VocabularyWord => !!word).map((word) => wordForPractice(progress, word))
+    .filter((word) => (word.id.includes(searchTerm) || word.lines.some((line) => line.normalize('NFKC').toLowerCase().includes(searchTerm))));
   const results = element(view, '#list-results');
   if (!items.length) {
     results.innerHTML = `<p class="empty-state" role="status">${review && !source.length ? '当前词库暂时没有错题。' : '没有找到匹配的单词。'}</p>
@@ -702,7 +812,7 @@ function renderRows() {
 }
 
 function changeMode(mode: AnswerMode) {
-  const round = progress[snapshot.practiceKind];
+  const round = activePrompt();
   if (!round || round.feedback) return;
   if (round.mode === mode) {
     element<HTMLDetailsElement>(view, '.practice-options').open = false;
@@ -710,19 +820,27 @@ function changeMode(mode: AnswerMode) {
     return;
   }
   round.mode = mode;
+  if (wordFlow() === 'learn' && progress.learning) progress.learning.mode = mode;
   persist();
   renderPractice(true);
 }
 
 function moveToNext() {
-  const kind = snapshot.practiceKind;
-  const round = progress[kind];
+  const flow = wordFlow();
+  const round = activePrompt();
   if (!round?.feedback) return;
-  if (!settleDailyQuestion(snapshot, progress, kind, round.id, round.results.length)) {
-    renderPractice(true);
-    return;
+  const now = Date.now();
+  let changed = false;
+  if (flow === 'quiz') {
+    if (round.id === dailyProgress(snapshot, now).date) changed = settleQuiz(round);
+  } else if (flow === 'learn' && progress.learning) {
+    const item = selectLearningWord(progress.learning, now);
+    const word = item && deck.byId.get(item.id);
+    if (item && word) changed = settleLearning(snapshot, progress, item, word, now);
+  } else if (flow === 'review') {
+    changed = settleDailyQuestion(snapshot, progress, 'review', round.id, round.results.length, now);
   }
-  persist();
+  if (changed) persist();
   updateSidebar();
   renderPractice(true);
 }
@@ -762,16 +880,16 @@ fullscreen.addEventListener('click', async () => {
     }
   }
   updateFullscreen();
-  if (currentPage === 'practice' && !dialog.open) focusPractice();
+  if (['practice', 'quiz'].includes(currentPage) && !dialog.open) focusPractice();
 });
 
 document.addEventListener('fullscreenchange', () => {
   updateFullscreen();
-  if (currentPage === 'practice' && !dialog.open && document.activeElement === document.body) focusPractice();
+  if (['practice', 'quiz'].includes(currentPage) && !dialog.open && document.activeElement === document.body) focusPractice();
 });
 
 const actions = {
-  show: () => showFeedback(progress[snapshot.practiceKind], { source: 'shown', automatic: false, manual: null, selected: null }),
+  show: () => showFeedback(activePrompt(), { source: 'shown', automatic: false, manual: null, selected: null }),
   next: moveToNext,
   speak: () => {
     const word = view.querySelector<HTMLElement>('#word')?.textContent;
@@ -783,31 +901,19 @@ const actions = {
     element<HTMLDetailsElement>(view, '.practice-options').open = false;
     focusPractice();
   },
-  continue: () => {
-    beginRound('normal');
-    persist();
-    renderPractice(true);
-  },
-  restart: () => {
-    beginRound('normal', true);
-    persist();
-    renderPractice(true);
-  },
   normal: () => {
     if (!snapshot.plan) return navigate('words');
     snapshot.practiceKind = 'normal';
+    beginLearning(snapshot, progress, deck, Date.now());
     persist();
     navigate('practice', true);
   },
-  'study-new': () => {
-    if (!newWordAllowance(snapshot)) return updatePage();
-    if (progress.normal && progress.normal.results.length === progress.normal.queue.length) beginRound('normal');
-    actions.normal();
-  },
+  'study-new': () => actions.normal(),
   'restart-dashboard': () => {
-    if (!beginRound('normal', true)) return updatePage();
+    if (!beginLearning(snapshot, progress, deck, Date.now(), true)) return updatePage();
     actions.normal();
   },
+  quiz: () => navigate('quiz', true),
   review: () => {
     if (!dailyAllowance(snapshot, 'review')) return updatePage();
     const today = studyDay(dailyProgress(snapshot).date);
@@ -817,7 +923,7 @@ const actions = {
     if (deck.id !== selected) return updatePage();
     if (pruneReviewRound(progress, today)) persist();
     const round = progress.review;
-    if ((!round || round.results.length === round.queue.length) && !beginRound('review')) return;
+    if ((!round || round.results.length === round.queue.length) && !beginReview()) return;
     snapshot.practiceKind = 'review';
     persist();
     navigate('practice', true);
@@ -842,13 +948,24 @@ view.addEventListener('click', (event) => {
   if (mode === 'text' || mode === 'choice') changeMode(mode);
   else if (choice !== undefined) selectChoice(Number(choice));
   else if (judge !== undefined) {
-    const feedback = progress[snapshot.practiceKind]?.feedback;
-    if (feedback?.source !== 'text') return;
+    const feedback = activePrompt()?.feedback;
+    if (feedback?.source !== 'text' || (wordFlow() === 'quiz' && feedback.automatic)) return;
     feedback.manual = judge === 'true';
+    if (feedback.manual === false) delete feedback.saveMeaning;
     persist();
     renderPractice(true);
+    view.querySelector<HTMLElement>('#save-meaning')?.focus({ preventScroll: true });
     announce(`本题已人工判定为${feedback.manual ? '正确' : '错误'}。`);
   } else if (hasKey(actions, action)) actions[action]();
+});
+
+view.addEventListener('change', (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.id !== 'save-meaning' || wordFlow() !== 'learn') return;
+  const feedback = activePrompt()?.feedback;
+  if (feedback?.source !== 'text' || feedback.manual !== true) return;
+  feedback.saveMeaning = input.checked;
+  persist();
 });
 
 document.addEventListener('keydown', (event) => {
@@ -863,9 +980,9 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && document.documentElement.classList.contains('focus-layout')) {
     document.documentElement.classList.remove('focus-layout');
     updateFullscreen();
-    if (currentPage === 'practice') focusPractice();
+    if (['practice', 'quiz'].includes(currentPage)) focusPractice();
   }
-  if (currentPage !== 'practice' || !progress || event.altKey || event.metaKey || event.ctrlKey || event.defaultPrevented) return;
+  if (!['practice', 'quiz'].includes(currentPage) || !progress || event.altKey || event.metaKey || event.ctrlKey || event.defaultPrevented) return;
   if (event.isComposing || composing) return;
   if (event.key === 'Enter' && (event.keyCode === 229 || event.repeat || performance.now() - compositionEndedAt < 35)) {
     event.preventDefault();
@@ -900,7 +1017,7 @@ document.addEventListener('click', (event) => {
 window.addEventListener('hashchange', () => updatePage(location.hash === '#practice'));
 
 function refreshDailyView() {
-  if (snapshot.plan && ['words', 'practice', 'review'].includes(currentPage) && !composing &&
+  if (snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage) && !composing &&
       !document.querySelector('dialog[open]') && dailyProgress(snapshot).date !== visibleDate) updatePage();
 }
 
@@ -957,7 +1074,7 @@ importForm.addEventListener('submit', async (event) => {
     deckCache.set(id, imported);
     activateDeck(id);
     dialog.close();
-    navigate('practice', true);
+    actions.normal();
     announce(`已导入 ${imported.eligible.length} 个可练习词。`);
   } catch (error) {
     if (dialog.open && input.files?.[0] === file) {

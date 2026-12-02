@@ -8,6 +8,7 @@ export interface StudyPlan {
   reviews: number;
   mode: AnswerMode;
   timeZone: string;
+  repetitions?: number;
 }
 
 export interface DailyStudy {
@@ -30,12 +31,13 @@ export interface StudySnapshot {
   practiceKind: PracticeKind;
   plan: StudyPlan | null;
   daily: DailyStudy | null;
+  quiz?: unknown;
 }
 
 export const BUILTIN_ID = 'gre';
 export const STORAGE_KEY = 'lexistep.study.v1';
-export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text' } as const;
-export const PLAN_LIMITS = { newWords: 200, reviews: 500 };
+export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 3 } as const;
+export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8 };
 
 export function createSnapshot(): StudySnapshot {
   return { version: 1, activeDeck: BUILTIN_ID, imports: {}, decks: {}, practiceKind: 'normal', plan: null, daily: null };
@@ -45,9 +47,12 @@ export function validatePlan(value: unknown): StudyPlan | null {
   if (!isRecord(value) || !isInteger(value.newWords) || value.newWords < 1 || value.newWords > PLAN_LIMITS.newWords ||
       !isInteger(value.reviews) || value.reviews < 0 || value.reviews > PLAN_LIMITS.reviews ||
       (value.mode !== 'text' && value.mode !== 'choice') || typeof value.timeZone !== 'string') return null;
+  const repetitions = value.repetitions;
+  if (repetitions !== undefined && (!isInteger(repetitions) || repetitions < 1 || repetitions > PLAN_LIMITS.repetitions)) return null;
   try {
     const timeZone = new Intl.DateTimeFormat('en', { timeZone: value.timeZone }).resolvedOptions().timeZone;
-    return { newWords: value.newWords, reviews: value.reviews, mode: value.mode, timeZone };
+    return { newWords: value.newWords, reviews: value.reviews, mode: value.mode, timeZone,
+      ...(repetitions === undefined ? {} : { repetitions }) };
   } catch {
     return null;
   }
@@ -77,6 +82,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     decks,
     plan,
     daily,
+    ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };
 }
 

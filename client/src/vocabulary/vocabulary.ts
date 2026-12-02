@@ -157,3 +157,16 @@ export function makeChoices(word: VocabularyWord, words: readonly VocabularyWord
   }
   return choices.length >= 2 ? shuffle(choices, random) : [];
 }
+
+export function personalMeaning(value: string) {
+  const meaning = value.trim();
+  return meaning.length <= 120 && han.test(meaning) ? meaning : null;
+}
+
+export function withPersonalMeanings(word: VocabularyWord, meanings: readonly string[] = []): VocabularyWord {
+  const added = meanings.filter((meaning) => !word.keys.has(normalizeAnswer(meaning)));
+  if (!added.length) return word;
+  const senses = added.map((meaning) => ({ meaning, kind: word.senses[0]?.kind ?? '', key: normalizeAnswer(meaning) }));
+  return { ...word, lines: [...word.lines, ...added], senses: [...word.senses, ...senses],
+    keys: new Set([...word.keys, ...senses.map((sense) => sense.key)]) };
+}

@@ -192,14 +192,18 @@ input:focus, select:focus { border-color: var(--accent); outline: 2px solid var(
 .judge p strong { color: var(--text); }
 .judge-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .judge-buttons button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+.meaning-toggle { display: flex; align-items: center; gap: 7px; width: 100%; color: var(--text); font-size: .88rem; cursor: pointer; }
+.meaning-toggle input { accent-color: var(--accent); }
+.practice-stage { text-align: center; color: var(--muted); font-size: .84rem; margin-bottom: 12px; }
+.practice-intro { max-width: 470px; margin: 24px auto 0; text-align: center; }
+.practice-intro .definition { font-size: 1.15rem; }
+.practice-intro .answer-actions { margin-top: 22px; }
+.quiz-missed { overflow-wrap: anywhere; }
 .practice-footer { display: flex; justify-content: center; align-items: center; min-height: 56px; padding-block: 5px 9px; }
 .practice-options { position: relative; }
 .practice-options summary { display: list-item; width: max-content; margin-inline: auto; padding: 10px 8px; border-radius: 6px; color: var(--quiet); cursor: pointer; font-size: .84rem; }
 .practice-options summary:hover, .practice-options[open] summary { color: var(--text); }
 .practice-options-panel { position: absolute; z-index: 1; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; width: min(310px, calc(100vw - 40px)); padding: 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--dialog-shadow); }
-.practice-stats { display: grid; gap: 7px; margin: 0; padding: 2px 5px 10px; color: var(--muted); font-size: .84rem; }
-.practice-stats div { display: flex; justify-content: space-between; gap: 12px; }
-.practice-stats dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; }
 .practice-option-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-top: 7px; border-top: 1px solid var(--quiet-line); }
 .practice-option-actions + .practice-option-actions { margin-top: 7px; }
 .practice-option-actions button { display: inline-flex; gap: 6px; justify-content: center; align-items: center; min-height: 38px; padding: 4px; border: 0; border-radius: 7px; color: var(--muted); background: transparent; font-size: .83rem; }
@@ -317,6 +321,9 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
 .day-number span { font-size: .91rem; color: var(--muted); }
 .day-caption { margin: 13px 0 16px; color: var(--muted); font-size: .86rem; line-height: 1.5; }
 .day-panel button { margin-top: auto; }
+.day-review { width: 100%; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.day-review h3 { color: var(--text); font-size: .9rem; }
+.day-review .day-number { margin-block: 8px; font-size: 1.3rem; }
 .day-panel button:disabled, .list-page button:disabled { opacity: .55; }
 .active-book { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 17px 0; margin-top: 23px; border-block: 1px solid var(--line); }
 .active-book h2 { font-size: 1rem; }
