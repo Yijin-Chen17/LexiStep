@@ -2,6 +2,7 @@ import type { StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isRecord } from '../../../shared/validation.ts';
 import { element } from '../dom.ts';
 import { renderShared } from './shared-ui.ts';
+import { setupRegistrationFeedback } from './registration-feedback.ts';
 
 export interface AccountUser {
   id: string;
@@ -21,6 +22,7 @@ interface AccountSession {
 
 interface AccountResponses {
   'auth/me': AccountSession;
+  'auth/check-username': { valid: boolean; available: boolean };
   'auth/login': { user: AccountUser };
   'auth/register': { user: AccountUser };
   'auth/profile': { user: AccountUser };
@@ -76,7 +78,9 @@ export async function accountRequest<P extends keyof AccountResponses>(path: P, 
 const emailFields = `<label>邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
   <div class="account-code"><label>邮箱验证码<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
   <button class="outline-button" type="button" data-account-action="send-code">发送验证码</button></div>`;
-const newPassword = '<label>密码<input name="password" type="password" autocomplete="new-password" required></label>';
+const newPassword = `<label>密码<input name="password" type="password" autocomplete="new-password" required></label>
+  <div id="password-strength" class="password-strength" role="status" aria-live="polite" hidden><div aria-hidden="true"><i></i><i></i><i></i></div><p></p></div>
+  <label>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" required></label><p id="password-match" class="field-feedback" role="status" aria-live="polite"></p>`;
 
 export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, importVocabulary, navigate }: AccountUiOptions) {
   const dialog = element<HTMLDialogElement>(document, '#account-dialog');
@@ -198,16 +202,18 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
         ${newPassword.replace('>密码<', '>新密码<')}
         <button type="submit" class="primary-button">更新密码</button></form>
         <div class="account-links"><button type="button" class="text-button" data-account-action="profile">返回账号</button></div>`;
+      setupRegistrationFeedback(content);
       return;
     }
     if (screen === 'register' || screen === 'reset') {
       const registering = screen === 'register';
       title.textContent = registering ? '创建账号' : '找回密码';
       content.innerHTML = `<p class="auth-intro">${registering ? '创建你的学习账号，随时继续学习。' : '通过绑定的邮箱重置密码。'}</p><form class="account-form" data-account-form="${screen}">
-        ${registering ? '<label>用户名<input name="username" autocomplete="username" minlength="3" maxlength="24" required></label><p class="account-hint">3–24 位字母、数字、点、下划线或短横线，以字母或数字开头。</p>' : ''}
+        ${registering ? '<label>用户名<input name="username" autocomplete="username" minlength="3" maxlength="24" required aria-describedby="username-feedback"></label><p id="username-feedback" class="field-feedback" role="status" aria-live="polite"></p>' : ''}
         ${emailVerification ? emailFields : ''}${newPassword}
         <button type="submit" class="primary-button">${registering ? '注册并登录' : '重置密码'}</button></form>
         <div class="account-links"><button type="button" class="text-button" data-account-action="login">返回登录</button></div>`;
+      setupRegistrationFeedback(content, (username) => accountRequest('auth/check-username', { method: 'POST', body: { username } }));
       return;
     }
     title.textContent = '登录 LexiStep';
@@ -261,6 +267,10 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
     void run(async () => {
       const body = Object.fromEntries(new FormData(form));
       const mode = form.dataset.accountForm;
+      if (mode === 'register' || mode === 'reset' || mode === 'password') {
+        if (body.password !== body.confirmPassword) { setStatus('两次输入的密码不一致。', true); return; }
+        delete body.confirmPassword;
+      }
       if (mode === 'login' || mode === 'register') {
         await accountRequest(`auth/${mode}`, { method: 'POST', body });
         refreshSession();

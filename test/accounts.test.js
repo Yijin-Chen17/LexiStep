@@ -183,3 +183,14 @@ test('accepts short passwords without character complexity requirements', async 
   assert.equal((await browser.call('POST', 'auth/login', { login: 'shortpass', password: '一' })).status, 200);
   assert.equal((await browser.call('POST', 'auth/register', { username: 'empty', password: '' })).status, 400);
 });
+
+test('checks username availability against persisted accounts without case sensitivity', async (t) => {
+  const api = createAccountApi({ database: ':memory:' }); t.after(api.close);
+  const browser = client(api);
+  assert.deepEqual((await browser.call('POST', 'auth/check-username', { username: 'Reader' })).data, { valid: true, available: true });
+  assert.equal((await browser.call('POST', 'auth/register', { username: 'Reader', password: 'a' })).status, 201);
+  assert.deepEqual((await browser.call('POST', 'auth/check-username', { username: 'reader' })).data, { valid: true, available: false });
+  assert.deepEqual((await browser.call('POST', 'auth/check-username', { username: 'a' })).data, { valid: false, available: false });
+  assert.equal((await browser.call('POST', 'auth/check-username', { username: 'ADMIN' })).data.available, false);
+  assert.equal((await browser.call('POST', 'auth/check-username', { username: 'newname' }, { origin: 'https://untrusted.test' })).status, 403);
+});

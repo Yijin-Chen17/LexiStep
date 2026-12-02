@@ -129,7 +129,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
     for (const [key, value] of attempts) if (value.expires <= time) attempts.delete(key);
     const key = `${request.socket.remoteAddress ?? 'local'}:${path}`;
     const attempt = attempts.get(key) ?? { count: 0, expires: time + 10 * minute };
-    if (attempt.count >= (path === '/api/auth/login' ? 15 : 10)) {
+    if (attempt.count >= (path === '/api/auth/check-username' ? 120 : path === '/api/auth/login' ? 15 : 10)) {
       throw new ApiError(429, '尝试次数过多，请稍后重试。');
     }
     attempt.count += 1;
@@ -213,6 +213,14 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
   }
 
   const routes = {
+    'POST /api/auth/check-username': async (request, response) => {
+      authRateLimit(request, '/api/auth/check-username');
+      const { username: input } = await readJson(request);
+      const username = typeof input === 'string' ? input.trim() : '';
+      const valid = /^[a-z0-9][a-z0-9_.-]{2,23}$/i.test(username);
+      const available = valid && username.toLowerCase() !== 'admin' && !db.prepare('SELECT 1 FROM users WHERE username = ?').get(username);
+      json(response, 200, { available: !!available, valid });
+    },
     'GET /api/auth/me': (request, response) => {
       const user = currentUser(request);
       json(response, 200, { user: user ? publicUser(user) : null, emailVerification: !!sendEmail,
