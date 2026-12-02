@@ -173,3 +173,13 @@ test('existing password-only accounts can bind verified email for recovery', asy
   assert.equal((await browser.call('POST', 'auth/reset-password', { email: 'legacy@example.test', code: messages[1][1], password: replacement })).status, 200);
   assert.equal((await browser.call('POST', 'auth/login', { login: 'legacy@example.test', password: replacement })).status, 200);
 });
+
+test('accepts short passwords without character complexity requirements', async (t) => {
+  const api = createAccountApi({ database: ':memory:' }); t.after(api.close);
+  const browser = client(api);
+  assert.equal((await browser.call('POST', 'auth/register', { username: 'shortpass', password: 'a' })).status, 201);
+  const id = (await browser.call('GET', 'auth/me')).data.user.id;
+  assert.equal((await browser.call('PUT', 'auth/password', { accountId: id, currentPassword: 'a', password: '一' })).status, 200);
+  assert.equal((await browser.call('POST', 'auth/login', { login: 'shortpass', password: '一' })).status, 200);
+  assert.equal((await browser.call('POST', 'auth/register', { username: 'empty', password: '' })).status, 400);
+});

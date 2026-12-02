@@ -31,8 +31,8 @@ async function hashPassword(password, salt) {
 }
 
 function validatePassword(password) {
-  if (typeof password !== 'string' || [...password].length < 15 || Buffer.byteLength(password) > 512) {
-    throw new ApiError(400, '密码至少需要 15 个字符，最多 512 字节。');
+  if (typeof password !== 'string' || !password.length) {
+    throw new ApiError(400, '请输入密码。');
   }
 }
 
@@ -157,7 +157,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
   }
 
   async function verifyPassword(user, password) {
-    if (typeof password !== 'string' || Buffer.byteLength(password) > 512) return false;
+    if (typeof password !== 'string' || !password.length) return false;
     const actual = await hashPassword(password, user?.salt ?? dummySalt);
     return !!user && timingSafeEqual(actual, Buffer.from(user.password_hash, 'hex'));
   }

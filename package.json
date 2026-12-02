@@ -18,7 +18,9 @@
     "check:pdf": "node scripts/check-gre-pdf.mjs"
   },
   "dependencies": {
-    "pdfjs-dist": "5.4.624"
+    "nodemailer": "^10.6.2",
+    "pdfjs-dist": "5.4.624",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

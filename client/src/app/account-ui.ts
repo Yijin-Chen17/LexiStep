@@ -76,7 +76,7 @@ export async function accountRequest<P extends keyof AccountResponses>(path: P, 
 const emailFields = `<label>邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
   <div class="account-code"><label>邮箱验证码<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
   <button class="outline-button" type="button" data-account-action="send-code">发送验证码</button></div>`;
-const newPassword = '<label>密码<input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="512" required></label><p class="account-hint">至少 15 个字符。</p>';
+const newPassword = '<label>密码<input name="password" type="password" autocomplete="new-password" required></label>';
 
 export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, importVocabulary, navigate }: AccountUiOptions) {
   const dialog = element<HTMLDialogElement>(document, '#account-dialog');
@@ -153,7 +153,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
             row.append(toggle);
             const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'text-button'; reset.textContent = '重置密码';
             reset.onclick = () => {
-              const password = prompt(`为 ${entry.username} 设置临时密码（至少 15 个字符）：`);
+              const password = prompt(`为 ${entry.username} 设置临时密码：`);
               if (!password) return;
               void run(async () => { await accountRequest('admin/reset-password', { method: 'PUT', body: { id: entry.id, password } }); setStatus('密码已重置，该用户的会话已退出。'); });
             };
@@ -194,7 +194,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
     if (screen === 'password') {
       title.textContent = '修改密码';
       content.innerHTML = `<form class="account-form" data-account-form="password">
-        <label>当前密码<input type="password" name="currentPassword" autocomplete="current-password" maxlength="512" required></label>
+        <label>当前密码<input type="password" name="currentPassword" autocomplete="current-password"  required></label>
         ${newPassword.replace('>密码<', '>新密码<')}
         <button type="submit" class="primary-button">更新密码</button></form>
         <div class="account-links"><button type="button" class="text-button" data-account-action="profile">返回账号</button></div>`;
@@ -214,7 +214,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
     content.innerHTML = `<p class="auth-intro">欢迎回来，继续你的学习旅程。</p>
       <form class="account-form" data-account-form="login">
         <label>${emailVerification ? '用户名或邮箱' : '用户名'}<input name="login" type="text" autocomplete="username" maxlength="254" required></label>
-        <label>密码<input name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password"  required></label>
         <button type="submit" class="primary-button">登录</button></form>
       <div class="account-links"><button type="button" class="text-button" data-account-action="register">创建账号</button>
         ${emailVerification ? '<button type="button" class="text-button" data-account-action="reset">忘记密码</button>' : ''}</div>`;
