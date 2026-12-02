@@ -18,8 +18,8 @@ function encode(file: Blob): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-export async function renderShared(content: HTMLElement, user: AccountUser | null, importVocabulary: (name: string, csv: string) => Promise<void>, setStatus: (message: string, error?: boolean) => void) {
-  content.innerHTML = `<p class="account-identity">管理员分享的词库和题包，所有人都可以使用。</p><div id="shared-list"></div>${user?.role === 'admin' ? `<form class="account-form account-card" id="shared-upload"><h3>发布公共资料</h3><label>类型<select name="kind"><option value="vocabulary">单词本 CSV</option><option value="questions">题本 ZIP</option></select></label><label>名称<input name="name" maxlength="200" required></label><label>文件<input name="file" type="file" accept=".csv,.zip" required></label><button class="primary-button">发布</button></form>` : ''}`;
+export async function renderShared(content: HTMLElement, user: AccountUser | null, importVocabulary: (name: string, csv: string) => Promise<void>, setStatus: (message: string, error?: boolean) => void, navigate: (page: string) => void, management = false) {
+  content.innerHTML = `<p class="account-identity">管理员分享的词库和题包，所有人都可以使用。</p><div id="shared-list"></div>${management && user?.role === 'admin' ? `<form class="account-form account-card" id="shared-upload"><h3>发布公共资料</h3><label>类型<select name="kind"><option value="vocabulary">单词本 CSV</option><option value="questions">题本 ZIP</option></select></label><label>名称<input name="name" maxlength="200" required></label><label>文件<input name="file" type="file" accept=".csv,.zip" required></label><button class="primary-button">发布</button></form>` : ''}`;
   const list = content.querySelector<HTMLElement>('#shared-list')!;
   try {
     const { books } = await request('shared/books') as { books: Book[] };
@@ -39,16 +39,16 @@ export async function renderShared(content: HTMLElement, user: AccountUser | nul
             const store = greStorage(user?.id); const existing = await store.bank(bank.bank_id);
             if (existing && JSON.stringify(existing) !== JSON.stringify(bank)) throw new Error('已存在同编号的不同题库，请先通过题包导入界面确认更新。');
             if (!existing) await store.importBank(bank, assets);
-            location.hash = `gre/bank/${bank.bank_id}`;
+            navigate(`gre/bank/${bank.bank_id}`);
           }
           content.closest('dialog')?.close();
         } catch (error) { setStatus(error instanceof Error ? error.message : '载入失败。', true); }
         finally { use.disabled = false; }
       };
       row.append(name, use);
-      if (user?.role === 'admin') {
+      if (management && user?.role === 'admin') {
         const del = document.createElement('button'); del.type = 'button'; del.className = 'text-button'; del.textContent = '移除';
-        del.onclick = async () => { if (!confirm(`移除公共资料「${book.name}」？已导入的副本不会删除。`)) return; try { await request('admin/delete-book', { id: book.id }); await renderShared(content, user, importVocabulary, setStatus); } catch (error) { setStatus(error instanceof Error ? error.message : '移除失败。', true); } };
+        del.onclick = async () => { if (!confirm(`移除公共资料「${book.name}」？已导入的副本不会删除。`)) return; try { await request('admin/delete-book', { id: book.id }); await renderShared(content, user, importVocabulary, setStatus, navigate, management); } catch (error) { setStatus(error instanceof Error ? error.message : '移除失败。', true); } };
         row.append(del);
       }
       list.append(row);
@@ -63,7 +63,7 @@ export async function renderShared(content: HTMLElement, user: AccountUser | nul
         if (kind === 'vocabulary') { contentData = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); readVocabulary(contentData); }
         else { await readBundle(file); contentData = await encode(file); }
         setStatus('正在发布…'); await request('admin/books', { kind, name: String(data.get('name')), content: contentData });
-        await renderShared(content, user, importVocabulary, setStatus); setStatus('已发布。');
+        await renderShared(content, user, importVocabulary, setStatus, navigate, management); setStatus('已发布。');
       } catch (error) { setStatus(error instanceof Error ? error.message : '发布失败。', true); }
       finally { submit.disabled = false; }
     });

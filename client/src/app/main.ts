@@ -30,7 +30,7 @@ const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
-const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', library: '公共资料库' };
+const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库' };
 const pageSize = 20;
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
@@ -45,6 +45,8 @@ let deck: VocabularyDeck;
 let initialized = false;
 let localChanges = false;
 let currentPage = '';
+let activeRoute = location.hash.slice(1) || (typeof history.state?.route === 'string' ? history.state.route : 'home');
+history.replaceState({ route: activeRoute }, '', location.pathname + location.search);
 let listPage = 0;
 let query = '';
 let composing = false;
@@ -218,14 +220,15 @@ function nextReviewDeck(today: number) {
 
 function navigate(page: string, focusAnswer = false) {
   if (savingPlan) return;
-  if (location.hash !== `#${page}`) history.pushState(null, '', `#${page}`);
+  if (activeRoute !== page) history.pushState({ route: page }, '', location.pathname + location.search);
+  activeRoute = page;
   updatePage(focusAnswer);
 }
 
 function updatePage(focusAnswer = false) {
   if (!initialized || savingPlan) return;
   window.clearTimeout(learningTimer);
-  const route = location.hash.slice(1);
+  const route = activeRoute;
   const gre = greRouteInfo(route);
   if (gre && greRoute === route && greMount && !greMount.signal.aborted) return;
   greMount?.abort();
@@ -239,7 +242,7 @@ function updatePage(focusAnswer = false) {
     listPage = 0;
   }
   currentPage = page;
-  const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'library';
+  const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'admin-books' || page === 'library';
   buttonAccountActive(page === 'account-settings');
   const inside = page !== 'home' && !gre && !accountPage;
   const setup = inside && !snapshot.plan;
@@ -1024,13 +1027,15 @@ document.addEventListener('click', (event) => {
     event.preventDefault();
     return;
   }
-  const link = event.target.closest('a[href="#practice"]');
+  const link = event.target.closest<HTMLAnchorElement>('a[href^="#"]');
   if (!link || !initialized || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  actions.normal();
+  const route = link.getAttribute('href')!.slice(1);
+  if (route === 'practice') actions.normal(); else navigate(route);
 });
 
-window.addEventListener('hashchange', () => updatePage(location.hash === '#practice'));
+window.addEventListener('popstate', () => { activeRoute = typeof history.state?.route === 'string' ? history.state.route : 'home'; updatePage(activeRoute === 'practice'); });
+window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(1) || 'home'; history.replaceState({ route: activeRoute }, '', location.pathname + location.search); updatePage(activeRoute === 'practice'); });
 
 function refreshDailyView() {
   if (snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage) && !composing &&
@@ -1151,7 +1156,7 @@ async function initialize() {
       if (account) accountWanted = accountSaved;
       deckCache.set(id, imported);
       activateDeck(id);
-      location.hash = '#vocabulary';
+      navigate('vocabulary');
       updatePage();
     },
     flushProgress: flushAccountProgress,

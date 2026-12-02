@@ -30,6 +30,7 @@ interface AccountResponses {
   'auth/email': { user: AccountUser };
   'admin/users': { users: { id: string; username: string; email: string | null; role: string; status: string }[] };
   'admin/user': { ok: true };
+  'admin/role': { ok: true };
   'admin/reset-password': { ok: true };
   'shared/digest': { digest: string };
   'auth/password': { ok: true };
@@ -48,7 +49,7 @@ interface AccountUiOptions {
   navigate: (page: string) => void;
 }
 
-type Screen = 'profile' | 'password' | 'login' | 'register' | 'reset' | 'shared' | 'admin';
+type Screen = 'profile' | 'password' | 'login' | 'register' | 'reset' | 'shared' | 'admin' | 'books';
 
 export class AccountRequestError extends Error {
   readonly status: number;
@@ -133,13 +134,13 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
     const authScreen = screen === 'login' || screen === 'register' || screen === 'reset';
     dialog.classList.toggle('auth-dialog', authScreen);
     dialog.classList.toggle('settings-dialog', !authScreen && !!user);
-    navigation.hidden = authScreen || !user || screen === 'admin' || screen === 'shared';
+    navigation.hidden = authScreen || !user || screen === 'admin' || screen === 'shared' || screen === 'books';
     navigation.innerHTML = !navigation.hidden ? [
       ['profile', '个人账号', '头像、昵称和邮箱'], ['password', '安全设置', '修改登录密码'],
     ].map(([key, label, description]) => `<button type="button" data-account-action="${key}" class="settings-nav-item ${screen === key ? 'is-active' : ''}"><span class="settings-nav-icon"><svg aria-hidden="true"><use href="#i-${key === 'profile' ? 'user' : 'lock'}"/></svg></span><span><strong>${label}</strong><small>${description}</small></span></button>`).join('') : '';
-    if (screen === 'shared') {
-      title.textContent = '公共资料库';
-      void renderShared(content, user, importVocabulary, setStatus);
+    if (screen === 'shared' || screen === 'books') {
+      title.textContent = screen === 'books' ? '公共资料管理' : '公共资料库';
+      void renderShared(content, user, importVocabulary, setStatus, navigate, screen === 'books');
       return;
     }
     if (screen === 'admin' && user?.role === 'admin') {
@@ -152,6 +153,12 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
           const row = document.createElement('div'); row.className = 'shared-row';
           const name = document.createElement('span'); name.textContent = `${entry.username} · ${entry.role === 'admin' ? '管理员' : entry.status === 'banned' ? '已停用' : '正常'}`; row.append(name);
           if (entry.role !== 'admin') {
+            const promote = document.createElement('button'); promote.type = 'button'; promote.className = 'outline-button'; promote.textContent = '设为管理员';
+            promote.onclick = () => {
+              if (!confirm(`将 ${entry.username} 设为管理员？该用户将可管理所有用户和公共资料，停用账号也会恢复启用。`)) return;
+              void run(async () => { await accountRequest('admin/role', { method: 'PUT', body: { id: entry.id, role: 'admin' } }); render(); setStatus('管理员权限已授予，用户需重新登录。'); });
+            };
+            row.append(promote);
             const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'outline-button'; toggle.textContent = entry.status === 'banned' ? '启用' : '停用';
             toggle.onclick = () => { void run(async () => { await accountRequest('admin/user', { method: 'PUT', body: { id: entry.id, status: entry.status === 'banned' ? 'active' : 'banned' } }); render(); setStatus('账号状态已更新。'); }); };
             row.append(toggle);
@@ -340,12 +347,12 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
   });
   return {
     openPage(page: string, view: HTMLElement) {
-      if (page === 'admin-users' && user?.role !== 'admin') {
+      if ((page === 'admin-users' || page === 'admin-books') && user?.role !== 'admin') {
         view.innerHTML = '<div class="account-denied"><h1>无权访问</h1><p>此页面仅供管理员使用。</p></div>';
         return;
       }
       if (page === 'account-settings' && !user) { navigate('home'); openLogin(); return; }
-      screen = page === 'admin-users' ? 'admin' : page === 'library' ? 'shared' : 'profile';
+      screen = page === 'admin-users' ? 'admin' : page === 'admin-books' ? 'books' : page === 'library' ? 'shared' : 'profile';
       view.innerHTML = '<div class="settings-page"><header class="settings-page-heading"></header><div class="settings-page-body"></div></div>';
       const heading = element(view, '.settings-page-heading');
       const body = element(view, '.settings-page-body');

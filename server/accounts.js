@@ -320,6 +320,16 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
       if (status === 'banned') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
       json(response, 200, { ok: true });
     },
+    'PUT /api/admin/role': async (request, response) => {
+      requireAdmin(request);
+      const { id, role } = await readJson(request);
+      if (typeof id !== 'string' || role !== 'admin') throw new ApiError(400, '权限设置无效。');
+      const target = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+      if (!target) throw new ApiError(404, '账号不存在。');
+      db.prepare("UPDATE users SET role = 'admin', status = 'active' WHERE id = ?").run(id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      json(response, 200, { ok: true });
+    },
     'PUT /api/admin/reset-password': async (request, response) => {
       requireAdmin(request);
       const { id, password } = await readJson(request);

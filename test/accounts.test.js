@@ -194,3 +194,16 @@ test('checks username availability against persisted accounts without case sensi
   assert.equal((await browser.call('POST', 'auth/check-username', { username: 'ADMIN' })).data.available, false);
   assert.equal((await browser.call('POST', 'auth/check-username', { username: 'newname' }, { origin: 'https://untrusted.test' })).status, 403);
 });
+
+test('only administrators can promote users and promotion is visible after login', async (t) => {
+  const api = createAccountApi({ database: ':memory:', adminPassword: password }); t.after(api.close);
+  const admin = client(api), reader = client(api), guest = client(api);
+  const id = (await reader.call('POST', 'auth/register', { username: 'promoteme', password })).data.user.id;
+  assert.equal((await reader.call('PUT', 'admin/role', { id, role: 'admin' })).status, 403);
+  assert.equal((await guest.call('PUT', 'admin/role', { id, role: 'admin' })).status, 401);
+  await admin.call('POST', 'auth/login', { login: 'admin', password });
+  assert.equal((await admin.call('PUT', 'admin/role', { id, role: 'admin' })).status, 200);
+  assert.equal((await reader.call('GET', 'auth/me')).data.user, null);
+  assert.equal((await reader.call('POST', 'auth/login', { login: 'promoteme', password })).data.user.role, 'admin');
+  assert.equal((await reader.call('GET', 'admin/users')).status, 200);
+});
