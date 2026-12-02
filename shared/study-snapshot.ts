@@ -24,6 +24,7 @@ export interface ImportedVocabulary {
 
 export interface StudySnapshot {
   version: 1;
+  learningVersion?: 2;
   activeDeck: string;
   imports: Record<string, ImportedVocabulary>;
   // Legacy deck entries are restored against the corresponding vocabulary.
@@ -36,11 +37,11 @@ export interface StudySnapshot {
 
 export const BUILTIN_ID = 'gre';
 export const STORAGE_KEY = 'lexistep.study.v1';
-export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 3 } as const;
+export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2 } as const;
 export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8 };
 
 export function createSnapshot(): StudySnapshot {
-  return { version: 1, activeDeck: BUILTIN_ID, imports: {}, decks: {}, practiceKind: 'normal', plan: null, daily: null };
+  return { version: 1, learningVersion: 2, activeDeck: BUILTIN_ID, imports: {}, decks: {}, practiceKind: 'normal', plan: null, daily: null };
 }
 
 export function validatePlan(value: unknown): StudyPlan | null {
@@ -68,7 +69,12 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     const [id, item] = entry;
     return /^csv-[\da-f]{64}$/.test(id) && isRecord(item) && typeof item.name === 'string' && typeof item.csv === 'string';
   }));
-  const decks = Object.fromEntries(Object.entries(snapshot.decks).filter(([id]) => id === BUILTIN_ID || Object.hasOwn(imports, id)));
+  const decks = Object.fromEntries(Object.entries(snapshot.decks)
+    .filter(([id]) => id === BUILTIN_ID || Object.hasOwn(imports, id))
+    .map(([id, entry]) => {
+      if (snapshot.learningVersion === 2 || !isRecord(entry) || !isRecord(entry.learning) || entry.learning.target !== 3) return [id, entry];
+      return [id, { ...entry, learning: { ...entry.learning, target: 2 } }];
+    }));
   const plan = validatePlan(snapshot.plan);
   const day = snapshot.daily;
   const daily = plan && isRecord(day) && typeof day.date === 'string' && day.date.length <= 24 &&
@@ -76,11 +82,12 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     ? { date: day.date, normal: day.normal, review: day.review } : null;
   return {
     version: 1,
+    learningVersion: 2,
     activeDeck: typeof snapshot.activeDeck === 'string' && Object.hasOwn(imports, snapshot.activeDeck) ? snapshot.activeDeck : BUILTIN_ID,
     practiceKind: snapshot.practiceKind === 'review' ? 'review' : 'normal',
     imports,
     decks,
-    plan,
+    plan: snapshot.learningVersion !== 2 && plan?.repetitions === 3 ? { ...plan, repetitions: 2 } : plan,
     daily,
     ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };

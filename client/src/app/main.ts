@@ -2,7 +2,7 @@ import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabular
 import { BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
   beginLearning, dailyAllowance, dailyProgress, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
-  restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
+  refillLearning, restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
 } from '../vocabulary/study.ts';
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
@@ -553,6 +553,7 @@ function renderPractice(focusAnswer = false) {
         available ? '继续学习，或回到背单词首页开始今日检测。' : '今日新词额度已分配，或复习安排较满。',
         `${next}<a class="outline-button" href="#words">返回背单词</a>`);
     }
+    if (refillLearning(snapshot, progress, deck, now)) persist();
     const item = selectLearningWord(batch, now);
     if (!item) {
       const next = Math.min(...batch.items.filter((word) => word.stage !== 'mastered').map((word) => word.dueTime));
@@ -896,7 +897,7 @@ function moveToNext() {
   } else if (flow === 'learn' && progress.learning) {
     const item = selectLearningWord(progress.learning, now);
     const word = item && deck.byId.get(item.id);
-    if (item && word) changed = settleLearning(snapshot, progress, item, word, now);
+    if (item && word) changed = settleLearning(snapshot, progress, item, word, now, deck);
   } else if (flow === 'review') {
     changed = settleDailyQuestion(snapshot, progress, 'review', round.id, round.results.length, now);
   }

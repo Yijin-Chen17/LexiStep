@@ -3,7 +3,7 @@ import type { AnswerMode } from '../../../shared/study-snapshot.ts';
 import { isRecord, isSafeInteger } from '../../../shared/validation.ts';
 import type { StudyRound } from './study.ts';
 
-export const LEARNING_BATCH_SIZE = 6;
+export const LEARNING_BATCH_SIZE = 10;
 const RECALL_GAP = { activities: 2, milliseconds: 15_000 };
 const CHECKPOINT_GAP = { activities: 4, milliseconds: 30_000 };
 
@@ -26,6 +26,10 @@ export interface LearningBatch {
 export function startLearning(ids: string[], target: number, mode: AnswerMode): LearningBatch {
   return { items: ids.map((id) => ({ id, stage: 'intro', streak: 0, dueStep: 0, dueTime: 0 })),
     step: 0, target, mode, prompt: null };
+}
+
+export function addLearningWords(batch: LearningBatch, ids: string[]) {
+  batch.items.push(...startLearning(ids, batch.target, batch.mode).items);
 }
 
 export function isLearningWord(value: unknown): value is LearningWord {
