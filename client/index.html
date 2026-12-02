@@ -28,18 +28,21 @@
     <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1Z"/></symbol>
-    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/><circle cx="9" cy="7" r="2" fill="var(--frame)"/><circle cx="15" cy="12" r="2" fill="var(--frame)"/><circle cx="9" cy="17" r="2" fill="var(--frame)"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 2.5 13.8 3l.7 1.8 1.7.7 1.8-.8 1.3 1.3-.8 1.8.7 1.7 1.8.7.5 1.8-.5 1.8-1.8.7-.7 1.7.8 1.8-1.3 1.3-1.8-.8-1.7.7-.7 1.8-1.8.5-1.8-.5-.7-1.8-1.7-.7-1.8.8-1.3-1.3.8-1.8-.7-1.7-1.8-.7L2.5 12 3 10.2l1.8-.7.7-1.7-.8-1.8L6 4.7l1.8.8 1.7-.7.7-1.8Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1m2-14a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 4v1"/></symbol>
   </svg>
   <div class="app">
     <aside class="sidebar" aria-label="学习空间">
       <a href="#home" class="brand" aria-label="LexiStep 首页">
         <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span>Lexi<span class="brand-accent">Step</span></span>
+        <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的 GRE 学习空间</small></span>
       </a>
       <nav class="nav" aria-label="主导航">
         <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
         <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
         <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
+        <button id="shared-button" class="sidebar-library" type="button"><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料库</button>
         <div id="module-nav" class="module-nav" hidden>
           <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-book"/></svg>学习</a>
           <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-practice"/></svg>今日检测</a>
@@ -48,6 +51,7 @@
           <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
         </div>
       </nav>
+      <div id="admin-nav" class="admin-nav" hidden><p>系统管理</p><a class="nav-link" data-page="admin-users" href="#admin-users"><svg aria-hidden="true"><use href="#i-users"/></svg>用户管理</a></div>
       <div class="sidebar-deck" id="sidebar-deck" hidden>
         <p class="sidebar-label">当前词库</p>
         <a class="deck-link" href="#vocabulary">
@@ -56,7 +60,7 @@
         </a>
         <button class="import-button" type="button" id="import-button"><svg aria-hidden="true"><use href="#i-upload"/></svg>导入词库</button>
       </div>
-      <footer class="sidebar-footer"><svg aria-hidden="true"><use href="#i-device"/></svg><span id="storage-label">进度保存在本机</span></footer>
+      <span id="storage-label" class="sr-only">进度保存在本机</span><footer class="sidebar-footer"><button id="account-button" class="account-button sidebar-account" type="button" title="设置与偏好" disabled><span class="account-avatar" aria-hidden="true">访</span><span class="account-copy"><strong>登录</strong><small>设置与偏好</small></span><svg class="account-gear" aria-hidden="true"><use href="#i-settings"/></svg></button></footer>
     </aside>
 
     <main class="workspace">
@@ -66,7 +70,7 @@
         <div class="top-actions">
           <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
           <button id="fullscreen" class="outline-button" type="button" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#i-expand"/></svg><span>全屏</span></button>
-          <button id="account-button" class="outline-button account-button" type="button" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#i-user"/></svg><span>登录</span></button>
+          <button id="shared-mobile" class="outline-button mobile-account" type="button">公共资料</button><button id="account-mobile" class="outline-button account-button mobile-account" type="button" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#i-user"/></svg><span>登录</span></button>
         </div>
       </header>
       <div class="storage-notice" id="storage-notice" role="status" hidden></div>
@@ -90,11 +94,12 @@
     </form>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="auth-brand" aria-hidden="true"><span class="brand-mark"><i></i><i></i><i></i></span><strong>Lexi<span>Step</span></strong><small>每天一点，向前一步</small></div>
     <div class="dialog-heading">
       <h2 id="account-title">登录</h2>
       <button id="close-account" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <div id="account-content"></div>
+    <div class="account-layout"><nav id="account-navigation" class="account-navigation" aria-label="设置分类" hidden></nav><div class="account-main"><div id="account-content"></div></div></div>
     <p id="account-status" class="account-status" role="status" aria-live="polite"></p>
   </dialog>
 </body>

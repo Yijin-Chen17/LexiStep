@@ -30,11 +30,12 @@ const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
-const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置' };
+const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', library: '公共资料库' };
 const pageSize = 20;
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
 let account: AccountUser | null = null;
+let accountUi: ReturnType<typeof setupAccountUi> | undefined;
 let accountRevision = 0;
 let accountSaved: string | null = null;
 let accountWanted: string | null = null;
@@ -148,6 +149,12 @@ function makeDeck(id: string, name: string, csv: string): VocabularyDeck {
   return { id, name, words, eligible: words.filter((word) => word.keys.size), byId: new Map(words.map((word) => [word.id, word])) };
 }
 
+async function vocabularyId(csv: string) {
+  if (!globalThis.crypto?.subtle) return `csv-${(await accountRequest('shared/digest', { method: 'POST', body: { csv } })).digest}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(csv));
+  return `csv-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
 function getDeck(id: string) {
   const imported = snapshot.imports[id];
   if (!deckCache.has(id) && imported) deckCache.set(id, makeDeck(id, imported.name, imported.csv));
@@ -232,7 +239,9 @@ function updatePage(focusAnswer = false) {
     listPage = 0;
   }
   currentPage = page;
-  const inside = page !== 'home' && !gre;
+  const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'library';
+  buttonAccountActive(page === 'account-settings');
+  const inside = page !== 'home' && !gre && !accountPage;
   const setup = inside && !snapshot.plan;
   const practice = (page === 'practice' || page === 'quiz') && !setup;
   const focused = practice || !!gre?.practice;
@@ -267,6 +276,7 @@ function updatePage(focusAnswer = false) {
     return;
   }
   updateSidebar();
+  if (accountPage) { accountUi?.openPage(page, view); return; }
   if (!inside) renderHome();
   else if (setup || page === 'settings') renderPlanSettings(setup);
   else if (page === 'words') renderWords();
@@ -277,6 +287,10 @@ function updatePage(focusAnswer = false) {
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
+}
+
+function buttonAccountActive(active: boolean) {
+  element(document, '#account-button').classList.toggle('is-active', active);
 }
 
 function updateSidebar() {
@@ -322,20 +336,22 @@ function rate(correct: number, answered: number) {
 
 function renderHome() {
   view.innerHTML = `<div class="hub-page">
-    <header class="hub-heading"><h1>学习空间</h1></header>
+    <header class="hub-heading"><div><span class="hub-eyebrow">YOUR LEARNING SPACE</span><h1>今天也向前一步</h1><p>选择一个学习模块，继续积累你的每一天。</p></div><span class="hub-date">${new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span></header>
+    <div class="hub-section-heading"><div><h2>学习模块</h2><p>按照自己的节奏开始</p></div><span>2 个模块</span></div>
     <section class="module-entry" aria-labelledby="words-title">
       <span class="module-icon">${icon('book')}</span>
       <div class="module-entry-content">
-        <h2 id="words-title">背单词</h2>
-        <p>按每日计划学习新词，在到期时复习。</p>
+        <span class="module-category">VOCABULARY</span><h2 id="words-title">背单词</h2>
+        <p>制定每日计划，通过间隔复习记住更多单词。</p>
       </div>
       <a class="primary-button" href="#words">${snapshot.plan ? '进入背单词' : '设置学习计划'}</a>
     </section>
     <section class="module-entry" aria-labelledby="gre-title">
       <span class="module-icon">${icon('practice')}</span>
-      <div class="module-entry-content"><h2 id="gre-title">GRE 刷题</h2><p>导入 PDF 或题包，按题型练习和重练错题。</p></div>
+      <div class="module-entry-content"><span class="module-category">PRACTICE</span><h2 id="gre-title">GRE 刷题</h2><p>导入题本、按题型练习，把错题变成进步。</p></div>
       <a class="primary-button" href="#gre">进入刷题</a>
     </section>
+    <div class="hub-note"><span>${icon('check')}</span><p><strong>一点一滴，都是进步</strong><br>你的学习进度会在这里持续记录。</p></div>
   </div>`;
 }
 
@@ -1059,8 +1075,7 @@ importForm.addEventListener('submit', async (event) => {
   try {
     const bytes = await file.arrayBuffer();
     const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(csv));
-    const id = `csv-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    const id = await vocabularyId(csv);
     const name = snapshot.imports[id]?.name ?? (file.name.replace(/\.csv$/i, '').trim() || '导入词库');
     const imported = makeDeck(id, name, csv);
     if (!dialog.open || input.files?.[0] !== file) return;
@@ -1119,13 +1134,26 @@ async function initialize() {
   }
   activateDeck(snapshot.activeDeck);
   initialized = true;
-  updatePage(!location.hash || location.hash === '#practice');
   if (!initial) {
     element(document, '#account-button').title = '账号服务暂时不可用，刷新页面重试';
+    updatePage(!location.hash || location.hash === '#practice');
     return;
   }
-  setupAccountUi({
+  accountUi = setupAccountUi({
     initial,
+    navigate,
+    async importVocabulary(name, csv) {
+      const id = await vocabularyId(csv);
+      const imported = makeDeck(id, name, csv);
+      const next: StudySnapshot = { ...snapshot, activeDeck: id, practiceKind: 'normal', imports: { ...snapshot.imports, [id]: { name, csv } } };
+      if (!await persist(next)) throw new Error('无法保存词库，请重试。');
+      snapshot = next;
+      if (account) accountWanted = accountSaved;
+      deckCache.set(id, imported);
+      activateDeck(id);
+      location.hash = '#vocabulary';
+      updatePage();
+    },
     flushProgress: flushAccountProgress,
     canMigrate: () => !hasStudy(snapshot) && !!guestStudy(),
     async migrate() {
@@ -1141,6 +1169,7 @@ async function initialize() {
       return true;
     },
   });
+  updatePage(!location.hash || location.hash === '#practice');
 }
 
 initialize();

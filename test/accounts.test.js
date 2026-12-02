@@ -132,3 +132,44 @@ test('persists account sessions and study data across server restarts', async (t
     restarted.close();
   }
 });
+
+test('bootstraps an administrator and restricts account and shared-book management', async (t) => {
+  const api = createAccountApi({ database: ':memory:', adminPassword: password });
+  t.after(api.close);
+  const admin = client(api); const member = client(api); const guest = client(api);
+  const login = await admin.call('POST', 'auth/login', { login: 'admin', password });
+  assert.equal(login.data.user.role, 'admin');
+  const registered = await member.call('POST', 'auth/register', { username: 'reader', password });
+  const id = registered.data.user.id;
+  assert.equal(registered.data.user.role, 'user');
+  assert.equal((await member.call('GET', 'admin/users')).status, 403);
+  assert.equal((await guest.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Words', content: 'word,definition\nhello,你好' })).status, 401);
+  assert.equal((await member.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Words', content: 'word,definition\nhello,你好' })).status, 403);
+  assert.equal((await admin.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Bad', content: 'invalid' })).status, 400);
+  assert.equal((await admin.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Words', content: 'word,definition\nhello,你好' })).status, 201);
+  assert.equal((await guest.call('GET', 'shared/books')).data.books[0].name, 'Words');
+  assert.equal((await member.call('PUT', 'admin/user', { id, status: 'banned' })).status, 403);
+  assert.equal((await admin.call('PUT', 'admin/user', { id, status: 'banned' })).status, 200);
+  assert.equal((await member.call('GET', 'auth/me')).data.user, null);
+  assert.equal((await member.call('POST', 'auth/login', { login: 'reader', password })).status, 401);
+  assert.equal((await admin.call('PUT', 'admin/user', { id, status: 'active' })).status, 200);
+  assert.equal((await admin.call('PUT', 'admin/reset-password', { id, password: replacement })).status, 200);
+  assert.equal((await member.call('POST', 'auth/login', { login: 'reader', password: replacement })).status, 200);
+  assert.equal((await admin.call('PUT', 'admin/user', { id: login.data.user.id, status: 'banned' })).status, 403);
+});
+
+test('existing password-only accounts can bind verified email for recovery', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'lexistep-bind-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const database = join(directory, 'accounts.sqlite');
+  const initial = createAccountApi({ database }); const old = client(initial);
+  const registered = await old.call('POST', 'auth/register', { username: 'legacy', password });
+  const cookie = old.cookie; const id = registered.data.user.id; initial.close();
+  const messages = []; const api = createAccountApi({ database, sendEmail: async (...message) => messages.push(message) });
+  t.after(api.close); const browser = client(api); const options = { cookieOverride: cookie };
+  assert.equal((await browser.call('POST', 'auth/send-code', { email: 'legacy@example.test', purpose: 'bind' }, options)).status, 200);
+  assert.equal((await browser.call('PUT', 'auth/email', { accountId: id, email: 'legacy@example.test', code: messages[0][1] }, options)).data.user.email, 'legacy@example.test');
+  assert.equal((await browser.call('POST', 'auth/send-code', { email: 'legacy@example.test', purpose: 'reset' })).status, 200);
+  assert.equal((await browser.call('POST', 'auth/reset-password', { email: 'legacy@example.test', code: messages[1][1], password: replacement })).status, 200);
+  assert.equal((await browser.call('POST', 'auth/login', { login: 'legacy@example.test', password: replacement })).status, 200);
+});

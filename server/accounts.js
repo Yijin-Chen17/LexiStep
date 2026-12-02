@@ -1,7 +1,9 @@
-import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { parseSnapshot } from '../shared/study-snapshot.ts';
+import { readVocabulary } from '../client/src/vocabulary/vocabulary.ts';
+import { readBundle } from '../client/src/gre/bundle.ts';
 
 const derive = promisify(scrypt);
 const sessionAge = 30 * 24 * 60 * 60;
@@ -45,8 +47,8 @@ function sessionHash(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function publicUser({ id, username, email, nickname }) {
-  return { id, username, email, nickname };
+function publicUser({ id, username, email, nickname, role = 'user', avatar = '' }) {
+  return { id, username, email, nickname, role, avatar };
 }
 
 function json(response, status, body) {
@@ -87,7 +89,7 @@ function allowedOrigin(request, origin) {
   }
 }
 
-export function createAccountApi({ database, origin, sendEmail, now = Date.now }) {
+export function createAccountApi({ database, origin, sendEmail, now = Date.now, adminPassword, onAdminCreated, onAdminPasswordChanged }) {
   const db = new DatabaseSync(database);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -102,6 +104,22 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
     );
     CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
   `);
+  const columns = new Set(db.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+  if (!columns.has('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  if (!columns.has('avatar')) db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
+  if (!columns.has('status')) db.exec("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+  db.exec(`CREATE TABLE IF NOT EXISTS shared_books (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL
+  )`);
+  if (adminPassword && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+    validatePassword(adminPassword);
+    if (db.prepare("SELECT 1 FROM users WHERE username = 'admin'").get()) throw new Error('用户名 admin 已被占用，无法初始化管理员。');
+    const salt = randomBytes(16).toString('hex');
+    const hash = scryptSync(adminPassword, salt, 64, { N: 2 ** 17, r: 8, p: 1, maxmem: 256 * 1024 * 1024 });
+    onAdminCreated?.();
+    db.prepare("INSERT INTO users (id, username, nickname, salt, password_hash, role) VALUES (?, 'admin', '', ?, ?, 'admin')")
+      .run(randomUUID(), salt, hash.toString('hex'));
+  }
   const codes = new Map();
   const attempts = new Map();
   const secureCookie = origin?.startsWith('https:') ? '; Secure' : '';
@@ -126,7 +144,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
   function currentUser(request) {
     const session = readSession(request);
     return session && db.prepare(`SELECT users.* FROM users JOIN sessions ON users.id = sessions.user_id
-      WHERE sessions.hash = ? AND sessions.expires > ?`).get(session, now());
+      WHERE sessions.hash = ? AND sessions.expires > ? AND users.status = 'active'`).get(session, now());
   }
 
   function issueSession(request, response, id) {
@@ -172,10 +190,10 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
   }
 
   async function sendCode({ email: rawEmail, purpose }) {
-    if (!sendEmail || !['register', 'reset'].includes(purpose)) throw new ApiError(400, '当前未开启此邮箱验证功能。');
+    if (!sendEmail || !['register', 'reset', 'bind'].includes(purpose)) throw new ApiError(400, '当前未开启此邮箱验证功能。');
     const email = normalizedEmail(rawEmail);
     const exists = db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
-    if (purpose === 'register' && exists) throw new ApiError(409, '该邮箱已经注册。');
+    if ((purpose === 'register' || purpose === 'bind') && exists) throw new ApiError(409, '该邮箱已经绑定账号。');
     if (purpose === 'reset' && !exists) return;
     const time = now();
     for (const [key, item] of codes) if (item.expires <= time) codes.delete(key);
@@ -202,7 +220,9 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
     },
     'POST /api/auth/send-code': async (request, response) => {
       authRateLimit(request, '/api/auth/send-code');
-      await sendCode(await readJson(request));
+      const body = await readJson(request);
+      if (body.purpose === 'bind' && !currentUser(request)) throw new ApiError(401, '请先登录。');
+      await sendCode(body);
       json(response, 200, { ok: true });
     },
     'POST /api/auth/register': async (request, response) => {
@@ -210,6 +230,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
       const body = await readJson(request);
       const username = typeof body.username === 'string' ? body.username.trim() : '';
       if (!/^[a-z0-9][a-z0-9_.-]{2,23}$/i.test(username)) throw new ApiError(400, '用户名需为 3–24 位字母、数字、点、下划线或短横线，并以字母或数字开头。');
+      if (username.toLowerCase() === 'admin') throw new ApiError(400, '该用户名为系统保留。');
       validatePassword(body.password);
       const email = sendEmail ? normalizedEmail(body.email) : null;
       if (sendEmail && (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code))) throw new ApiError(400, '请输入 6 位邮箱验证码。');
@@ -224,14 +245,14 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
         .run(user.id, username, email, salt, hash.toString('hex'));
       if (!changes) throw new ApiError(409, '用户名或邮箱已注册。');
       issueSession(request, response, user.id);
-      json(response, 201, { user });
+      json(response, 201, { user: publicUser(user) });
     },
     'POST /api/auth/login': async (request, response) => {
       authRateLimit(request, '/api/auth/login');
       const { login, password } = await readJson(request);
       const identifier = typeof login === 'string' ? login.trim() : '';
       const user = db.prepare('SELECT * FROM users WHERE username = ? OR email = ?').get(identifier, identifier);
-      if (!await verifyPassword(user, password)) throw new ApiError(401, '账号或密码错误。');
+      if (!await verifyPassword(user, password) || user.status !== 'active') throw new ApiError(401, '账号或密码错误，或账号已停用。');
       const current = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id);
       if (current?.password_hash !== user.password_hash) throw new ApiError(401, '账号或密码错误。');
       issueSession(request, response, user.id);
@@ -252,6 +273,97 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
       db.prepare('UPDATE users SET nickname = ? WHERE id = ?').run(nickname, user.id);
       json(response, 200, { user: publicUser({ ...user, nickname }) });
     },
+    'PUT /api/auth/avatar': async (request, response) => {
+      const { accountId, avatar } = await readJson(request, 400_000);
+      const user = checkAccount(request, accountId);
+      if (typeof avatar !== 'string' || (avatar && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar)) || avatar.length > 350_000) throw new ApiError(400, '头像须为不超过 256 KB 的 PNG、JPEG 或 WebP 图片。');
+      if (avatar) {
+        const [header, data] = avatar.split(',');
+        const bytes = Buffer.from(data, 'base64');
+        const valid = header.includes('png') ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) : header.includes('jpeg') ? bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+        if (!valid || bytes.length > 256_000) throw new ApiError(400, '头像图片格式无效或文件过大。');
+      }
+      db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(avatar, user.id);
+      json(response, 200, { user: publicUser({ ...user, avatar }) });
+    },
+    'PUT /api/auth/email': async (request, response) => {
+      if (!sendEmail) throw new ApiError(400, '当前未开启邮箱验证。');
+      const { accountId, email: input, code } = await readJson(request);
+      const user = checkAccount(request, accountId);
+      if (user.email) throw new ApiError(400, '账号已绑定邮箱。');
+      const email = normalizedEmail(input);
+      if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new ApiError(409, '该邮箱已经绑定账号。');
+      consumeCode(email, 'bind', code);
+      db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, user.id);
+      json(response, 200, { user: publicUser({ ...user, email }) });
+    },
+    'GET /api/admin/users': (request, response) => {
+      requireAdmin(request);
+      json(response, 200, { users: db.prepare('SELECT id, username, email, nickname, role, status FROM users ORDER BY username').all() });
+    },
+    'PUT /api/admin/user': async (request, response) => {
+      const admin = requireAdmin(request);
+      const { id, status } = await readJson(request);
+      if (!['active', 'banned'].includes(status)) throw new ApiError(400, '账号状态无效。');
+      const target = db.prepare('SELECT id, role FROM users WHERE id = ?').get(id);
+      if (!target) throw new ApiError(404, '账号不存在。');
+      if (target.role === 'admin' || target.id === admin.id) throw new ApiError(403, '不能停用管理员账号。');
+      db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
+      if (status === 'banned') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      json(response, 200, { ok: true });
+    },
+    'PUT /api/admin/reset-password': async (request, response) => {
+      requireAdmin(request);
+      const { id, password } = await readJson(request);
+      validatePassword(password);
+      const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+      if (!user) throw new ApiError(404, '账号不存在。');
+      if (user.role === 'admin') throw new ApiError(403, '请通过账号设置修改管理员密码。');
+      const salt = randomBytes(16).toString('hex');
+      const hash = await hashPassword(password, salt);
+      requireAdmin(request);
+      updatePassword(user, salt, hash.toString('hex'));
+      json(response, 200, { ok: true });
+    },
+    'GET /api/shared/books': (request, response) => {
+      json(response, 200, { books: db.prepare('SELECT id, kind, name, created FROM shared_books ORDER BY created DESC').all() });
+    },
+    'POST /api/shared/digest': async (request, response) => {
+      const { csv } = await readJson(request, 4 * 1024 * 1024);
+      if (typeof csv !== 'string') throw new ApiError(400, '词库格式无效。');
+      json(response, 200, { digest: createHash('sha256').update(csv).digest('hex') });
+    },
+    'GET /api/shared/book': (request, response) => {
+      const id = new URL(request.url ?? '', 'http://localhost').searchParams.get('id');
+      const book = db.prepare('SELECT id, kind, name, content FROM shared_books WHERE id = ?').get(id);
+      if (!book) throw new ApiError(404, '资料不存在。');
+      json(response, 200, { book });
+    },
+    'POST /api/admin/books': async (request, response) => {
+      requireAdmin(request);
+      const { kind, name, content } = await readJson(request, 90 * 1024 * 1024);
+      if (!['vocabulary', 'questions'].includes(kind) || typeof name !== 'string' || !name.trim() || name.length > 200 || typeof content !== 'string' || !content || content.length > (kind === 'vocabulary' ? 3_000_000 : 89_500_000)) throw new ApiError(400, '资料格式或大小无效。');
+      if (kind === 'questions' && !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) throw new ApiError(400, '题包格式无效。');
+      try {
+        if (kind === 'vocabulary') readVocabulary(content);
+        else {
+          const bytes = Buffer.from(content, 'base64');
+          if (bytes.length > 64 * 1024 * 1024) throw new Error('题包过大。');
+          await readBundle(new Blob([bytes]));
+        }
+      } catch { throw new ApiError(400, '词库或题包格式无效。'); }
+      requireAdmin(request);
+      const id = randomUUID();
+      db.prepare('INSERT INTO shared_books VALUES (?, ?, ?, ?, ?)').run(id, kind, name.trim(), content, now());
+      json(response, 201, { id });
+    },
+    'POST /api/admin/delete-book': async (request, response) => {
+      requireAdmin(request);
+      const { id } = await readJson(request);
+      if (typeof id !== 'string') throw new ApiError(400, '资料编号无效。');
+      db.prepare('DELETE FROM shared_books WHERE id = ?').run(id);
+      json(response, 200, { ok: true });
+    },
     'PUT /api/auth/password': async (request, response) => {
       authRateLimit(request, '/api/auth/password');
       const { accountId, currentPassword, password } = await readJson(request);
@@ -262,6 +374,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
       const hash = await hashPassword(password, salt);
       checkAccount(request, accountId);
       updatePassword(user, salt, hash.toString('hex'));
+      if (user.role === 'admin') onAdminPasswordChanged?.();
       issueSession(request, response, user.id);
       json(response, 200, { ok: true });
     },
@@ -272,7 +385,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
       const email = normalizedEmail(rawEmail);
       validatePassword(password);
       const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-      if (!user || typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new ApiError(400, '邮箱或验证码错误。');
+      if (!user || user.status !== 'active' || typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new ApiError(400, '邮箱或验证码错误。');
       const salt = randomBytes(16).toString('hex');
       const hash = await hashPassword(password, salt);
       consumeCode(email, 'reset', code);
@@ -303,6 +416,13 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now }
     const user = currentUser(request);
     if (!user) throw new ApiError(401, '请重新登录。');
     if (accountId !== user.id) throw new ApiError(409, '当前账号已切换，请刷新页面。');
+    return user;
+  }
+
+  function requireAdmin(request) {
+    const user = currentUser(request);
+    if (!user) throw new ApiError(401, '请先登录。');
+    if (user.role !== 'admin') throw new ApiError(403, '需要管理员权限。');
     return user;
   }
 

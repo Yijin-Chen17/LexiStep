@@ -41,7 +41,8 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     const queue = bank.questions.filter((question) => mode === 'all' || mode === question.section ||
       mode === question.type || (mode === 'wrong' && wrong.has(question.id))).map((question) => question.id);
     if (!queue.length) return navigate(`gre/bank/${bank.bank_id}`);
-    const next: GreSession = { id: crypto.randomUUID(), queue, index: 0, selection: [], results: [], records: [], feedback: null };
+    const random = crypto.getRandomValues(new Uint8Array(16));
+    const next: GreSession = { id: Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join(''), queue, index: 0, selection: [], results: [], records: [], feedback: null };
     await store.newSession(bank.bank_id, next, existing);
     if (signal.aborted) return;
     session = next;
