@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import type { Box } from '../../../../shared/gre-bank.ts';
+import { sha256Hex } from '../crypto.ts';
 import type { PdfText } from './extract.ts';
 
 type PdfModule = typeof import('pdfjs-dist');
@@ -39,7 +40,8 @@ export async function openPdf(file: Blob, { signal, fingerprint = false }: OpenP
   if (!new TextDecoder().decode(bytes.subarray(0, 1024)).includes('%PDF-')) throw new Error('所选文件不是有效的 PDF。');
   signal?.throwIfAborted();
   const pdfjs = await library();
-  const digest = fingerprint ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('') : null;
+  signal?.throwIfAborted();
+  const digest = fingerprint ? await sha256Hex(bytes) : null;
   signal?.throwIfAborted();
   const task = pdfjs.getDocument({ data: bytes, cMapUrl: `${vendor}cmaps/`, cMapPacked: true,
     standardFontDataUrl: `${vendor}standard_fonts/`, wasmUrl: `${vendor}wasm/`, isEvalSupported: false, maxImageSize: 32_000_000 });

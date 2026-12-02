@@ -2,6 +2,7 @@ import { BANK_LIMITS, BANK_VERSION, BLANK_BANK_VERSION, COMPARISON_LABELS, QUEST
 
 import type { BankContent, Box, GreBank, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../../shared/validation.ts';
+import { randomGreId } from '../crypto.ts';
 import type { scanMixedPdf } from '../importer/mixed.ts';
 import type { DraftMaterial, DraftQuestion, GreDraft } from '../types.ts';
 
@@ -14,7 +15,7 @@ interface NewQuestion {
 }
 
 export function makeQuestion({ number, group, section, source, labels = [] }: NewQuestion): DraftQuestion {
-  return { id: crypto.randomUUID(), number, group, section, type: 'single_choice', labels: labels.length >= 2 ? labels : ['A', 'B', 'C', 'D', 'E'],
+  return { id: randomGreId(), number, group, section, type: 'single_choice', labels: labels.length >= 2 ? labels : ['A', 'B', 'C', 'D', 'E'],
     min: 1, max: 1, answers: [], answerPage: null, evidence: '', explanation: '', source: [source], materialIds: [], verified: false };
 }
 
@@ -31,7 +32,7 @@ export function mergeMixedPdfDraft(draft: GreDraft, documentId: string, result: 
   for (const item of result.materials) {
     if (!needed.has(item.key) || materials.has(item.key)) continue;
     const suffix = item.first === item.last ? item.first : `${item.first}–${item.last}`;
-    const material = { id: crypto.randomUUID(), title: `第 ${suffix} 题的阅读材料`, source: [source(item)], importKey: item.key };
+    const material = { id: randomGreId(), title: `第 ${suffix} 题的阅读材料`, source: [source(item)], importKey: item.key };
     materials.set(item.key, material);
     draft.materials.push(material);
   }

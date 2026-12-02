@@ -1,5 +1,6 @@
 import { QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import { writeBundle } from '../bundle.ts';
+import { randomGreId } from '../crypto.ts';
 import { parseAnswerTable, splitAnswerKey, suggestQuestionBoxes, textRows } from '../importer/extract.ts';
 import { scanMixedPdf } from '../importer/mixed.ts';
 import { cropPage, openPdf, pageText, paintCrop, paintPage } from '../importer/pdf.ts';
@@ -565,7 +566,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
         activeRegion = item.source.length - 1;
         changed(item);
       } else if (mode === 'material') {
-        const material = { id: crypto.randomUUID(), title: `共享材料 ${draft.materials.length + 1}`, source: [region] };
+        const material = { id: randomGreId(), title: `共享材料 ${draft.materials.length + 1}`, source: [region] };
         draft.materials.push(material);
         selected = material.id;
         activeRegion = 0;

@@ -1,5 +1,6 @@
 import { QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
 import { readBundle, writeBundle } from './bundle.ts';
+import { randomGreId } from './crypto.ts';
 import { downloadZip, mountEditor } from './editor/page.ts';
 import { openPdf } from './importer/pdf.ts';
 import { mountPractice } from './practice/page.ts';
@@ -145,7 +146,7 @@ function importForm(view: HTMLElement, { store, navigate, signal }: GreScreenCon
         }
         signal.throwIfAborted();
         if (revision !== submittedRevision) return;
-        const id = `gre-${crypto.randomUUID()}`;
+        const id = `gre-${randomGreId()}`;
         const title = String(fields.get('title') ?? '').trim() || documents[0].filename.replace(/\.pdf$/i, '').slice(0, 200) || 'GRE 题库';
         await store.createDraft({ id, title, documents, materials: [], questions: [], autoScan: fields.has('autoScan') }, blobs);
         if (!signal.aborted) navigate(`gre/draft/${id}`);

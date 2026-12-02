@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash, webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { sha256Hex } from '../client/src/gre/crypto.ts';
 import { draftQuestionIssues, mergeMixedPdfDraft } from '../client/src/gre/editor/draft.ts';
 import { scanMixedPdf } from '../client/src/gre/importer/mixed.ts';
 
@@ -10,6 +13,27 @@ function page(number, rows, chapter) {
       y: 0.07 + index * 0.038, width: Math.min(text.length * 0.007, 0.60), height: 0.014 })),
   ] };
 }
+
+test('PDF import can fingerprint a file and create draft items on ordinary HTTP', async (t) => {
+  const bytes = await readFile(new URL('../output/pdf/gre-mixed-sample.pdf', import.meta.url));
+  const expected = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(await sha256Hex(bytes), expected);
+
+  t.mock.getter(globalThis, 'crypto', () => ({ getRandomValues: webcrypto.getRandomValues.bind(webcrypto) }));
+  assert.equal(await sha256Hex(bytes), expected);
+
+  const result = await scanMixedPdf([page(1, ['PRACTICE SET 1', 'Questions 1 and 2 are based on this passage.',
+    'A paragraph shared by two questions.', '1. First question', ' A First option', ' B Second option',
+    '2. Second question', ' A First option', ' B Second option'], 'Question Type 1: Reading Comprehension')]);
+  const draft = { questions: [], materials: [] };
+  mergeMixedPdfDraft(draft, `pdf-${expected}`, result);
+  assert.equal(draft.questions.length, 2);
+  assert.equal(draft.materials.length, 1);
+  const ids = [...draft.questions, ...draft.materials].map(({ id }) => id);
+  assert.equal(new Set(ids).size, 3);
+  for (const id of ids) assert.match(id, /^[a-f0-9]{32}$/);
+  assert.deepEqual(draft.questions[0].materialIds, [draft.materials[0].id]);
+});
 
 test('same-file import uses chapter and set, retains shared material, and skips reprinted explanations', async () => {
   const reading = 'Question Type 1: Reading Comprehension';
