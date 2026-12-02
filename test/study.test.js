@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isCorrect, makeChoices, normalizeAnswer, readVocabulary } from '../src/vocabulary.js';
+import { isCorrect, makeChoices, normalizeAnswer, readVocabulary } from '../client/src/vocabulary/vocabulary.ts';
+import { BUILTIN_ID, createSnapshot, parseSnapshot, validatePlan } from '../shared/study-snapshot.ts';
 import {
-  BUILTIN_ID, createProgress, createSnapshot, dailyAllowance, dailyProgress, parseSnapshot,
-  restoreProgress, settleDailyQuestion, settleQuestion, startRound, validatePlan,
-} from '../src/study.js';
+  createProgress, dailyAllowance, dailyProgress, restoreProgress, settleDailyQuestion, settleQuestion, startRound,
+} from '../client/src/vocabulary/study.ts';
 
 function makeDeck(words) {
   return { words, eligible: words.filter((word) => word.keys.size) };
 }
 
-const gre = makeDeck(readVocabulary(readFileSync(new URL('../gre-words1300.csv', import.meta.url), 'utf8')));
+const gre = makeDeck(readVocabulary(readFileSync(new URL('../client/public/gre-words1300.csv', import.meta.url), 'utf8')));
 const wordById = new Map(gre.words.map((word) => [word.id, word]));
 
 function submit(round, automatic, manual = null, source = 'text') {
@@ -115,7 +115,8 @@ test('records viewed answers and keeps review and normal positions independent',
   const round = startRound(progress, 'normal', gre, 'normal');
   submit(round, false, null, 'shown');
   settleQuestion(progress, 'normal', 'normal', 0, 100);
-  const review = startRound(progress, 'review', gre, 'review');
+  progress.memory = [{ id: 'acclivity', stability: 0.75, lastDay: 0, dueDay: 1 }];
+  const review = startRound(progress, 'review', gre, 'review', false, 20, 1);
   assert.deepEqual(review.queue, ['acclivity']);
   submit(review, false, true);
   settleQuestion(progress, 'review', 'review', 0, 200);
@@ -227,7 +228,9 @@ test('applies goal changes without losing answers, wrong words, or already used 
   const snapshot = { ...createSnapshot(), plan: shanghaiPlan };
   const progress = createProgress();
   progress.mistakes = [{ id: 'acclivity', count: 3, lastAt: beforeMidnight }];
-  const review = startRound(progress, 'review', gre, 'review');
+  const today = Math.floor(beforeMidnight / 86_400_000);
+  progress.memory = [{ id: 'acclivity', stability: 0.75, lastDay: today - 1, dueDay: today }];
+  const review = startRound(progress, 'review', gre, 'review', false, 20, today);
   review.input = '上斜';
   submit(review, true);
   snapshot.plan = { ...shanghaiPlan, reviews: 0 };

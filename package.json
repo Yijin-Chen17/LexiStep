@@ -3,9 +3,26 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
+    "prestart": "npm run build",
     "start": "node serve.js",
-    "test": "node --test"
+    "dev:api": "node serve.js --api-only",
+    "dev:client": "vite --config client/vite.config.ts",
+    "typecheck": "tsc --project client/tsconfig.json",
+    "build": "npm run typecheck && vite build --config client/vite.config.ts",
+    "pretest": "npm run build",
+    "test": "node --test",
+    "check:pdf": "node scripts/check-gre-pdf.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "5.4.624"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "~5.9.3",
+    "vite": "~7.3.1"
   }
 }

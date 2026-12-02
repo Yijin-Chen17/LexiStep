@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createAccountApi } from '../server/accounts.js';
-import { createSnapshot } from '../src/study.js';
+import { createSnapshot } from '../shared/study-snapshot.ts';
 
 const password = 'sample passphrase one';
 const replacement = 'sample passphrase two';
@@ -49,7 +49,7 @@ test('registers separate accounts, stores private snapshots, updates nicknames a
   const idB = (await second.call('POST', 'auth/register', { username: 'ReaderB', password })).data.user.id;
   assert.ok(idA && idB && idA !== idB);
   const snapshot = createSnapshot();
-  snapshot.decks.gre = { offset: 17 };
+  snapshot.decks.gre = { offset: 17, memory: [{ id: 'acclivity', lastDay: 20789, stability: 2, dueDay: 20791 }] };
   snapshot.plan = { newWords: 15, reviews: 30, mode: 'choice', timeZone: 'Asia/Shanghai' };
   snapshot.daily = { date: '2026-12-01', normal: 7, review: 2 };
   assert.equal((await first.call('PUT', 'progress', { accountId: idA, revision: 0, snapshot })).data.revision, 1);
@@ -59,6 +59,7 @@ test('registers separate accounts, stores private snapshots, updates nicknames a
   assert.equal((await second.call('GET', 'auth/me')).data.snapshot, null);
   const saved = (await first.call('GET', 'auth/me')).data.snapshot;
   assert.equal(saved.decks.gre.offset, 17);
+  assert.deepEqual(saved.decks.gre.memory, snapshot.decks.gre.memory);
   assert.deepEqual(saved.plan, snapshot.plan);
   assert.deepEqual(saved.daily, snapshot.daily);
   assert.equal((await first.call('PUT', 'auth/profile', { accountId: idA, nickname: '背词的人' })).data.user.nickname, '背词的人');

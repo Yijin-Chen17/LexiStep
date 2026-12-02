@@ -1,11 +1,32 @@
+export interface VocabularyWord {
+  id: string;
+  term: string;
+  lines: string[];
+  senses: { meaning: string; kind: string; key: string }[];
+  keys: Set<string>;
+}
+
+export interface WordChoice {
+  label: string;
+  correct: boolean;
+}
+
+export interface VocabularyDeck {
+  id: string;
+  name: string;
+  words: VocabularyWord[];
+  eligible: VocabularyWord[];
+  byId: Map<string, VocabularyWord>;
+}
+
 const han = /\p{Script=Han}/u;
 const partOfSpeech = /^\s*(n|adj|a|adv|v|vt|vi|prep|conj|pron|num|int|art|aux|det)\.\s*/i;
 const termHeader = /^(word|term|english|单词|英文|英文单词)$/i;
 const meaningHeader = /^(definition|meaning|translation|chinese|释义|中文|中文释义|翻译|定义)$/i;
 
-function parseRows(text) {
+function parseRows(text: string) {
   const rows = [];
-  let row = [];
+  let row: string[] = [];
   let field = '';
   let quoted = false;
   let closedQuote = false;
@@ -44,7 +65,7 @@ function parseRows(text) {
   return rows;
 }
 
-function splitMeanings(text) {
+function splitMeanings(text: string) {
   const items = [];
   let depth = 0;
   let start = 0;
@@ -61,14 +82,14 @@ function splitMeanings(text) {
   return items.filter(Boolean);
 }
 
-export function normalizeAnswer(value) {
+export function normalizeAnswer(value: string) {
   return value
     .replace(/[！-～]/g, (character) => String.fromCharCode(character.charCodeAt(0) - 0xfee0))
     .replace(/[\p{P}\s]/gu, '');
 }
 
-export function readVocabulary(text) {
-  const records = new Map();
+export function readVocabulary(text: string): VocabularyWord[] {
+  const records = new Map<string, { id: string; term: string; lines: Set<string> }>();
   const rows = parseRows(text).filter((row) => row.some((value) => value.trim()));
   if (!rows.length) throw new Error('词库文件是空的。');
 
@@ -101,11 +122,11 @@ export function readVocabulary(text) {
   return words;
 }
 
-export function isCorrect(input, word) {
+export function isCorrect(input: string, word: VocabularyWord) {
   return word.keys.has(normalizeAnswer(input));
 }
 
-function shuffle(items, random) {
+function shuffle<T>(items: readonly T[], random: () => number) {
   const shuffled = [...items];
   for (let index = shuffled.length - 1; index > 0; index -= 1) {
     const other = Math.floor(random() * (index + 1));
@@ -114,12 +135,12 @@ function shuffle(items, random) {
   return shuffled;
 }
 
-export function makeChoices(word, words, random = Math.random) {
+export function makeChoices(word: VocabularyWord, words: readonly VocabularyWord[], random = Math.random): WordChoice[] {
   const correct = word.senses[0];
   const candidates = shuffle(words.filter((candidate) => candidate.id !== word.id && candidate.keys.size), random);
   const choices = [{ label: correct.meaning, correct: true }];
   const usedKeys = new Set(word.keys);
-  const usedWords = new Set();
+  const usedWords = new Set<string>();
   for (const sameKind of [true, false]) {
     for (const candidate of candidates) {
       if (choices.length === 4) break;

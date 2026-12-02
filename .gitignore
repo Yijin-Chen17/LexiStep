@@ -1,3 +1,5 @@
 .lexistep/
 .env
 .env.*
+node_modules/
+client/dist/

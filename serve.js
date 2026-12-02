@@ -1,19 +1,9 @@
 import { createServer } from 'node:http';
 import { mkdirSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createAccountApi } from './server/accounts.js';
+import { createStaticHandler } from './server/static.js';
 
-const files = new Map([
-  ['/', ['index.html', 'text/html']],
-  ['/index.html', ['index.html', 'text/html']],
-  ['/styles.css', ['styles.css', 'text/css']],
-  ['/src/main.js', ['src/main.js', 'text/javascript']],
-  ['/src/account-ui.js', ['src/account-ui.js', 'text/javascript']],
-  ['/src/study.js', ['src/study.js', 'text/javascript']],
-  ['/src/vocabulary.js', ['src/vocabulary.js', 'text/javascript']],
-  ['/gre-words1300.csv', ['gre-words1300.csv', 'text/csv']],
-]);
 const port = Number(process.env.LEXISTEP_PORT || 4173);
 const origin = process.env.LEXISTEP_ORIGIN ? new URL(process.env.LEXISTEP_ORIGIN).origin : undefined;
 const apiKey = process.env.RESEND_API_KEY;
@@ -37,23 +27,11 @@ const api = createAccountApi({
   } : undefined,
 });
 
-const server = createServer(async (request, response) => {
+const serveStatic = await createStaticHandler({ apiOnly: process.argv.includes('--api-only') });
+const server = createServer((request, response) => {
   const path = request.url.split('?')[0];
   if (path.startsWith('/api/')) return api.handle(request, response, path);
-  const file = files.get(path);
-  if (!file) {
-    response.writeHead(404).end();
-    return;
-  }
-  try {
-    const [path, mime] = file;
-    const body = await readFile(new URL(path, import.meta.url));
-    response.writeHead(200, { 'Content-Type': `${mime}; charset=utf-8`, 'Cache-Control': 'no-cache' });
-    response.end(body);
-  } catch (error) {
-    console.error(error.message);
-    response.writeHead(500).end();
-  }
+  return serveStatic(request, response, path);
 });
 
 server.on('error', (error) => {

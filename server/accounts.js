@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
-import { parseSnapshot } from '../src/study.js';
+import { parseSnapshot } from '../shared/study-snapshot.ts';
 
 const derive = promisify(scrypt);
 const sessionAge = 30 * 24 * 60 * 60;

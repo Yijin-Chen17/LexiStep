@@ -1,4 +1,52 @@
-export async function accountRequest(path, { method = 'GET', body } = {}) {
+import type { StudySnapshot } from '../../../shared/study-snapshot.ts';
+import { isRecord } from '../../../shared/validation.ts';
+import { element } from '../dom.ts';
+
+export interface AccountUser {
+  id: string;
+  username: string;
+  nickname: string;
+  email: string | null;
+}
+
+interface AccountSession {
+  user: AccountUser | null;
+  emailVerification: boolean;
+  revision: number;
+  snapshot: StudySnapshot | null;
+}
+
+interface AccountResponses {
+  'auth/me': AccountSession;
+  'auth/login': { user: AccountUser };
+  'auth/register': { user: AccountUser };
+  'auth/profile': { user: AccountUser };
+  'auth/password': { ok: true };
+  'auth/reset-password': { ok: true };
+  'auth/send-code': { ok: true };
+  'auth/logout': { ok: true };
+  progress: { revision: number };
+}
+
+interface AccountUiOptions {
+  initial: AccountSession;
+  canMigrate: () => boolean;
+  migrate: () => Promise<boolean>;
+  flushProgress: () => Promise<boolean>;
+}
+
+type Screen = 'profile' | 'password' | 'login' | 'register' | 'reset';
+
+export class AccountRequestError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function accountRequest<P extends keyof AccountResponses>(path: P, { method = 'GET', body }: { method?: 'GET' | 'POST' | 'PUT'; body?: object } = {}): Promise<AccountResponses[P]> {
   const serialized = body === undefined ? undefined : JSON.stringify(body);
   const response = await fetch(`/api/${path}`, {
     method,
@@ -7,11 +55,11 @@ export async function accountRequest(path, { method = 'GET', body } = {}) {
     keepalive: serialized !== undefined && new TextEncoder().encode(serialized).length < 60_000,
     signal: AbortSignal.timeout(15000),
   });
-  const data = await response.json().catch(() => null);
+  const data: unknown = await response.json().catch(() => null);
   if (!response.ok || !data) {
-    throw Object.assign(new Error(data?.error ?? '账号服务暂时不可用，请稍后重试。'), { status: response.status });
+    throw new AccountRequestError(isRecord(data) && typeof data.error === 'string' ? data.error : '账号服务暂时不可用，请稍后重试。', response.status);
   }
-  return data;
+  return data as AccountResponses[P];
 }
 
 const emailFields = `<label>邮箱<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
@@ -19,15 +67,15 @@ const emailFields = `<label>邮箱<input name="email" type="email" autocomplete=
   <button class="outline-button" type="button" data-account-action="send-code">发送验证码</button></div>`;
 const newPassword = '<label>密码<input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="512" required></label><p class="account-hint">至少 15 个字符。</p>';
 
-export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) {
-  const dialog = document.querySelector('#account-dialog');
-  const button = document.querySelector('#account-button');
-  const title = document.querySelector('#account-title');
-  const content = document.querySelector('#account-content');
-  const status = document.querySelector('#account-status');
+export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }: AccountUiOptions) {
+  const dialog = element<HTMLDialogElement>(document, '#account-dialog');
+  const button = element<HTMLButtonElement>(document, '#account-button');
+  const title = element(document, '#account-title');
+  const content = element(document, '#account-content');
+  const status = element(document, '#account-status');
   const { emailVerification } = initial;
   let user = initial.user;
-  let screen = user ? 'profile' : 'login';
+  let screen: Screen = user ? 'profile' : 'login';
   let busy = false;
   const changes = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('lexistep.account');
 
@@ -38,19 +86,19 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
     location.reload();
   }
 
-  function setStatus(message, error = false) {
+  function setStatus(message: string, error = false) {
     status.textContent = message;
     status.classList.toggle('is-error', error);
   }
 
   function setButton() {
-    button.querySelector('span').textContent = user?.nickname || user?.username || '登录';
+    element(button, 'span').textContent = user?.nickname || user?.username || '登录';
     button.setAttribute('aria-label', user ? '我的账号' : '登录');
   }
 
   function render() {
     setStatus('');
-    if (screen === 'profile') {
+    if (screen === 'profile' && user) {
       title.textContent = '我的账号';
       content.innerHTML = `<p id="account-identity" class="account-identity"></p>
         <form class="account-form" data-account-form="profile"><label>昵称<input type="text" name="nickname" maxlength="48" autocomplete="nickname" placeholder="默认使用用户名"></label>
@@ -58,8 +106,8 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
         <div class="account-links"><button type="button" class="outline-button" data-account-action="password">修改密码</button>
           ${canMigrate() ? '<button type="button" class="outline-button" data-account-action="migrate">导入此浏览器的游客进度</button>' : ''}
           <button type="button" class="text-button" data-account-action="logout">退出登录</button></div>`;
-      content.querySelector('#account-identity').textContent = user.email ? `${user.username} · ${user.email}` : user.username;
-      content.querySelector('[name="nickname"]').value = user.nickname;
+      element(content, '#account-identity').textContent = user.email ? `${user.username} · ${user.email}` : user.username;
+      element<HTMLInputElement>(content, '[name="nickname"]').value = user.nickname;
       return;
     }
     if (screen === 'password') {
@@ -91,7 +139,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
         ${emailVerification ? '<button type="button" class="text-button" data-account-action="reset">忘记密码</button>' : ''}</div>`;
   }
 
-  async function run(operation) {
+  async function run(operation: () => Promise<void>) {
     if (busy) return;
     busy = true;
     content.setAttribute('inert', '');
@@ -100,7 +148,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
     try {
       await operation();
     } catch (error) {
-      setStatus(error.status ? error.message : '操作未完成，请检查连接后重试。', true);
+      setStatus(error instanceof AccountRequestError && error.status ? error.message : '操作未完成，请检查连接后重试。', true);
     } finally {
       content.removeAttribute('inert');
       content.removeAttribute('aria-busy');
@@ -115,12 +163,13 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
     render();
     dialog.showModal();
   });
-  document.querySelector('#close-account').addEventListener('click', () => { if (!busy) dialog.close(); });
+  element(document, '#close-account').addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('close', () => { content.replaceChildren(); setStatus(''); });
   dialog.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
   dialog.addEventListener('submit', (event) => {
     event.preventDefault();
     const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
     void run(async () => {
       const body = Object.fromEntries(new FormData(form));
       const mode = form.dataset.accountForm;
@@ -136,13 +185,14 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
         setStatus('密码已重置，请用新密码登录。');
         return;
       }
+      if (!user || (mode !== 'profile' && mode !== 'password')) return;
       body.accountId = user.id;
       if (mode === 'password' && !await flushProgress()) {
         setStatus('请先保存进度，再修改密码。', true);
         return;
       }
       const result = await accountRequest(`auth/${mode}`, { method: 'PUT', body });
-      if (result.user) user = result.user;
+      if ('user' in result) user = result.user;
       screen = 'profile';
       setButton();
       render();
@@ -150,22 +200,23 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
     });
   });
   dialog.addEventListener('click', (event) => {
-    const action = event.target.closest('[data-account-action]')?.dataset.accountAction;
+    const action = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-account-action]')?.dataset.accountAction : undefined;
     if (!action || busy) return;
     if (action === 'send-code') {
-      const email = content.querySelector('[name="email"]');
+      const email = element<HTMLInputElement>(content, '[name="email"]');
       if (!email.reportValidity()) return;
       void run(async () => {
         await accountRequest('auth/send-code', { method: 'POST', body: { email: email.value, purpose: screen === 'reset' ? 'reset' : 'register' } });
         setStatus(screen === 'reset' ? '若邮箱已绑定账号，验证码将发送至该邮箱。' : '验证码已发送，10 分钟内有效。');
       });
-    } else if (action === 'logout') {
+    } else if (action === 'logout' && user) {
+      const accountId = user.id;
       void run(async () => {
         if (!await flushProgress()) {
           setStatus('进度未能保存，请重试。', true);
           return;
         }
-        await accountRequest('auth/logout', { method: 'POST', body: { accountId: user.id } });
+        await accountRequest('auth/logout', { method: 'POST', body: { accountId } });
         refreshSession();
       });
     } else if (action === 'migrate') {
@@ -177,7 +228,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress }) 
         render();
         setStatus('游客进度已复制到当前账号。');
       });
-    } else {
+    } else if (action === 'login' || action === 'register' || action === 'reset' || action === 'profile' || action === 'password') {
       screen = action;
       render();
       content.querySelector('input')?.focus();

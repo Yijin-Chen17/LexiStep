@@ -7,8 +7,9 @@
   <meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
   <meta name="description" content="LexiStep 英译中单词练习">
   <title>LexiStep · 首页</title>
-  <link rel="stylesheet" href="./styles.css">
-  <script type="module" src="./src/main.js"></script>
+  <link rel="stylesheet" href="./styles/app.css">
+  <link rel="stylesheet" href="./styles/gre.css">
+  <script type="module" src="./src/app/main.ts"></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -38,6 +39,7 @@
       <nav class="nav" aria-label="主导航">
         <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
         <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
+        <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
         <div id="module-nav" class="module-nav" hidden>
           <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-practice"/></svg>单词练习</a>
           <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-book"/></svg>词库</a>
@@ -58,7 +60,7 @@
 
     <main class="workspace">
       <header class="topbar">
-        <a id="practice-exit" class="text-button practice-exit" href="#words" aria-label="返回背单词" hidden>返回</a>
+        <a id="practice-exit" class="text-button practice-exit" href="#words" hidden>返回</a>
         <div class="breadcrumb"><span>学习空间</span><span class="crumb-separator" aria-hidden="true">/</span><strong id="page-name">首页</strong></div>
         <div class="top-actions">
           <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
