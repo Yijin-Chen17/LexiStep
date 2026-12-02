@@ -1,6 +1,5 @@
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createAccountApi } from './server/accounts.js';
 import { createStaticHandler } from './server/static.js';
@@ -15,18 +14,10 @@ const smtpSender = createSmtpSender(loadMailConfig());
 if (Boolean(apiKey) !== Boolean(sender)) throw new Error('请同时设置 RESEND_API_KEY 和 LEXISTEP_MAIL_FROM。');
 const dataDirectory = new URL('./.lexistep/', import.meta.url);
 mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
-const adminFile = new URL('admin-password', dataDirectory);
-const configuredAdminPassword = process.env.LEXISTEP_ADMIN_PASSWORD;
-const adminPassword = configuredAdminPassword || (existsSync(adminFile) ? readFileSync(adminFile, 'utf8').trim() : randomBytes(24).toString('base64url'));
 const api = createAccountApi({
   database: fileURLToPath(new URL('accounts.sqlite', dataDirectory)),
   origin,
-  adminPassword,
-  onAdminCreated: () => {
-    if (!configuredAdminPassword && !existsSync(adminFile)) writeFileSync(adminFile, `${adminPassword}\n`, { mode: 0o600, flag: 'wx' });
-    console.log('管理员账号 admin 已初始化；请使用配置的密码或 .lexistep/admin-password 登录并修改密码。');
-  },
-  onAdminPasswordChanged: () => { if (existsSync(adminFile)) unlinkSync(adminFile); },
+  requireAdmin: true,
   sendEmail: smtpSender || (apiKey ? async (email, code, purpose) => {
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',

@@ -89,7 +89,7 @@ function allowedOrigin(request, origin) {
   }
 }
 
-export function createAccountApi({ database, origin, sendEmail, now = Date.now, adminPassword, onAdminCreated, onAdminPasswordChanged }) {
+export function createAccountApi({ database, origin, sendEmail, now = Date.now, adminPassword, onAdminCreated, onAdminPasswordChanged, requireAdmin: needsAdmin = false }) {
   const db = new DatabaseSync(database);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -111,6 +111,10 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
   db.exec(`CREATE TABLE IF NOT EXISTS shared_books (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL
   )`);
+  if (needsAdmin && !adminPassword && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+    db.close();
+    throw new Error('请先通过 scripts/init-admin.mjs 的标准输入初始化管理员。');
+  }
   if (adminPassword && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     validatePassword(adminPassword);
     if (db.prepare("SELECT 1 FROM users WHERE username = 'admin'").get()) throw new Error('用户名 admin 已被占用，无法初始化管理员。');

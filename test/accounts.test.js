@@ -207,3 +207,9 @@ test('only administrators can promote users and promotion is visible after login
   assert.equal((await reader.call('POST', 'auth/login', { login: 'promoteme', password })).data.user.role, 'admin');
   assert.equal((await reader.call('GET', 'admin/users')).status, 200);
 });
+
+test('requires explicit admin initialization without generating plaintext credentials', () => {
+  assert.throws(() => createAccountApi({ database: ':memory:', requireAdmin: true }), /初始化管理员/);
+  const api = createAccountApi({ database: ':memory:', requireAdmin: true, adminPassword: 'a' });
+  api.close();
+});
