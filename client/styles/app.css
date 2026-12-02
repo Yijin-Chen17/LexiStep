@@ -519,3 +519,12 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
 .password-strength[data-level='medium'] i:nth-child(-n+2) { background: #f59e0b; }
 .password-strength[data-level='high'] i { background: #10b981; }
 .password-strength p { margin: 5px 0 0; font-size: .75rem; color: var(--muted); }
+
+.library-nav summary { list-style: none; display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 12px; border-radius: 12px; color: var(--muted); font-size: .86rem; cursor: pointer; }
+.library-nav summary::-webkit-details-marker { display: none; }
+.library-nav summary::after { content: '›'; margin-left: auto; font-size: 1.1rem; transition: transform .15s; }
+.library-nav[open] summary::after { transform: rotate(90deg); }
+.library-nav summary:hover { background: var(--field); }
+.library-subnav { display: grid; gap: 3px; margin: 3px 0 3px 20px; padding-left: 10px; border-left: 1px solid var(--line); }
+.library-subnav .nav-link { min-height: 34px; padding: 0 10px; font-size: .8rem; }
+@media (max-width: 640px) { .library-nav { flex: 1 1 auto; } .library-nav summary { min-height: 38px; padding-inline: 8px; font-size: .8rem; } .library-subnav { margin-left: 10px; } }

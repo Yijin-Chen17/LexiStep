@@ -69,6 +69,12 @@ export function greStorage(accountId?: string) {
   const put = <K extends StoreName>(store: K, value: StoreValues[K], ...parts: string[]) => transaction([store], 'readwrite', (stores) => result(stores[store].put(value, key(...parts))));
   return {
     listBanks: () => list('banks'),
+    deleteBank: (id: string) => transaction(['banks', 'assets', 'sessions', 'attempts'], 'readwrite', ({ banks, assets, sessions, attempts }) => {
+      banks.delete(key(id));
+      assets.delete(range(id));
+      sessions.delete(key(id));
+      attempts.delete(range(id));
+    }),
     bank: (id: string) => read('banks', id),
     asset: (bank: string, id: string) => read('assets', bank, id),
     draft: (id: string) => read('drafts', id),

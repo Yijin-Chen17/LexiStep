@@ -9,6 +9,7 @@ import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/
 import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
 import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
 import { greRouteInfo, mountGre } from '../gre/page.ts';
+import { greStorage } from '../gre/storage.ts';
 
 import type { AnswerMode, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { errorMessage, isRecord } from '../../../shared/validation.ts';
@@ -30,7 +31,7 @@ const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
-const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库' };
+const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库', 'my-words': '我的单词本', 'my-banks': '我的题库', 'public-words': '公共单词本', 'public-banks': '公共题库' };
 const pageSize = 20;
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
@@ -242,9 +243,10 @@ function updatePage(focusAnswer = false) {
     listPage = 0;
   }
   currentPage = page;
-  const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'admin-books' || page === 'library';
+  const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'admin-books' || page === 'library' || page === 'public-words' || page === 'public-banks';
+  const personalLibrary = page === 'my-words' || page === 'my-banks';
   buttonAccountActive(page === 'account-settings');
-  const inside = page !== 'home' && !gre && !accountPage;
+  const inside = page !== 'home' && !gre && !accountPage && !personalLibrary;
   const setup = inside && !snapshot.plan;
   const practice = (page === 'practice' || page === 'quiz') && !setup;
   const focused = practice || !!gre?.practice;
@@ -262,6 +264,8 @@ function updatePage(focusAnswer = false) {
   element(document, '#module-nav').hidden = !inside || setup;
   element(document, '#sidebar-deck').hidden = !inside || setup;
   element(document, '#mobile-import').hidden = !inside || setup || practice;
+  if (page === 'my-words' || page === 'my-banks') element<HTMLDetailsElement>(document, '#my-library-nav').open = true;
+  if (page === 'public-words' || page === 'public-banks') element<HTMLDetailsElement>(document, '#public-library-nav').open = true;
   updateFullscreen();
   for (const link of document.querySelectorAll<HTMLAnchorElement>('.nav-link')) {
     if (link.dataset.page === (setup ? 'words' : page)) link.setAttribute('aria-current', 'page');
@@ -279,6 +283,7 @@ function updatePage(focusAnswer = false) {
     return;
   }
   updateSidebar();
+  if (personalLibrary) { void renderPersonalLibrary(page); return; }
   if (accountPage) { accountUi?.openPage(page, view); return; }
   if (!inside) renderHome();
   else if (setup || page === 'settings') renderPlanSettings(setup);
@@ -289,6 +294,42 @@ function updatePage(focusAnswer = false) {
   if (heading) {
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
+  }
+}
+
+async function renderPersonalLibrary(page: 'my-words' | 'my-banks') {
+  const words = page === 'my-words';
+  view.innerHTML = `<section class="list-page"><header class="page-intro"><div><h1>${words ? '我的单词本' : '我的题库'}</h1><p class="page-subtitle">管理已添加的${words ? '单词本' : '题库'}。</p></div><a class="outline-button" href="#${words ? 'public-words' : 'public-banks'}">浏览公共资料</a></header><div class="gre-bank-list" id="personal-list"></div><p id="personal-status" role="status"></p></section>`;
+  const list = element(view, '#personal-list');
+  const status = element(view, '#personal-status');
+  const store = greStorage(account?.id);
+  const banks = words ? [] : await store.listBanks();
+  if (activeRoute !== page) return;
+  const entries = words ? Object.entries(snapshot.imports).map(([id, item]) => ({ id, name: item.name })) : banks.map(bank => ({ id: bank.bank_id, name: bank.title }));
+  if (!entries.length) list.textContent = words ? '暂无单词本。内置 GRE 词库可在背单词中使用。' : '暂无题库。';
+  for (const entry of entries) {
+    const row = document.createElement('article'); row.className = 'gre-bank-row';
+    const name = document.createElement('h3'); name.textContent = entry.name;
+    const buttons = document.createElement('div'); buttons.className = 'gre-actions';
+    const open = document.createElement('button'); open.className = 'outline-button'; open.type = 'button'; open.textContent = '打开';
+    open.onclick = () => { if (words) { activateDeck(entry.id); void persist(); navigate('vocabulary'); } else navigate(`gre/bank/${entry.id}`); };
+    const remove = document.createElement('button'); remove.className = 'text-button'; remove.type = 'button'; remove.textContent = '删除';
+    remove.onclick = async () => {
+      if (!confirm(`删除「${entry.name}」及其学习记录？此操作无法撤销。`)) return;
+      remove.disabled = true;
+      try {
+        if (words) {
+          const imports = { ...snapshot.imports }; const decks = { ...snapshot.decks };
+          delete imports[entry.id]; delete decks[entry.id];
+          const next: StudySnapshot = { ...snapshot, imports, decks, activeDeck: snapshot.activeDeck === entry.id ? BUILTIN_ID : snapshot.activeDeck, practiceKind: 'normal' };
+          if (!await persist(next)) throw new Error('无法保存删除操作，请重试。');
+          snapshot = next; if (account) accountWanted = accountSaved;
+          deckCache.delete(entry.id); activateDeck(snapshot.activeDeck);
+        } else await store.deleteBank(entry.id);
+        await renderPersonalLibrary(page);
+      } catch (error) { status.textContent = errorMessage(error); remove.disabled = false; }
+    };
+    buttons.append(open, remove); row.append(name, buttons); list.append(row);
   }
 }
 
@@ -1156,7 +1197,7 @@ async function initialize() {
       if (account) accountWanted = accountSaved;
       deckCache.set(id, imported);
       activateDeck(id);
-      navigate('vocabulary');
+      navigate('my-words');
       updatePage();
     },
     flushProgress: flushAccountProgress,

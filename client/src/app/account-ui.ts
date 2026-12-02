@@ -95,6 +95,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
   const { emailVerification } = initial;
   let user = initial.user;
   let screen: Screen = user ? 'profile' : 'login';
+  let sharedKind: 'vocabulary' | 'questions' | undefined;
   let busy = false;
   const changes = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('lexistep.account');
 
@@ -140,7 +141,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
     ].map(([key, label, description]) => `<button type="button" data-account-action="${key}" class="settings-nav-item ${screen === key ? 'is-active' : ''}"><span class="settings-nav-icon"><svg aria-hidden="true"><use href="#i-${key === 'profile' ? 'user' : 'lock'}"/></svg></span><span><strong>${label}</strong><small>${description}</small></span></button>`).join('') : '';
     if (screen === 'shared' || screen === 'books') {
       title.textContent = screen === 'books' ? '公共资料管理' : '公共资料库';
-      void renderShared(content, user, importVocabulary, setStatus, navigate, screen === 'books');
+      void renderShared(content, user, importVocabulary, setStatus, navigate, screen === 'books', sharedKind);
       return;
     }
     if (screen === 'admin' && user?.role === 'admin') {
@@ -263,7 +264,7 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
   for (const accountButton of [button, element<HTMLButtonElement>(document, '#account-mobile')]) accountButton.addEventListener('click', () => {
     if (user) navigate('account-settings'); else openLogin();
   });
-  for (const id of ['#shared-button', '#shared-mobile']) element(document, id).addEventListener('click', () => navigate('library'));
+  element(document, '#shared-mobile').addEventListener('click', () => navigate('public-words'));
   element(document, '#close-account').addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('close', () => { content.replaceChildren(); setStatus(''); });
   dialog.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });
@@ -352,7 +353,8 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
         return;
       }
       if (page === 'account-settings' && !user) { navigate('home'); openLogin(); return; }
-      screen = page === 'admin-users' ? 'admin' : page === 'admin-books' ? 'books' : page === 'library' ? 'shared' : 'profile';
+      sharedKind = page === 'public-words' ? 'vocabulary' : page === 'public-banks' ? 'questions' : undefined;
+      screen = page === 'admin-users' ? 'admin' : page === 'admin-books' ? 'books' : page === 'library' || sharedKind ? 'shared' : 'profile';
       view.innerHTML = '<div class="settings-page"><header class="settings-page-heading"></header><div class="settings-page-body"></div></div>';
       const heading = element(view, '.settings-page-heading');
       const body = element(view, '.settings-page-body');
