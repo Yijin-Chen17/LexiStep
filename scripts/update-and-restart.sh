@@ -17,6 +17,12 @@ if git remote get-url origin >/dev/null 2>&1; then
 fi
 
 echo '📦 [2/4] 安装依赖'
+if [ -d node_modules ] && [ -n "$(find node_modules -type d ! -writable -print -quit)" ]; then
+  mkdir -p .lexistep
+  backup_dir="$(mktemp -d .lexistep/dependencies-backup.XXXXXX)"
+  mv node_modules "$backup_dir/node_modules"
+  echo "已将不可写的依赖目录保留在 $backup_dir，重新安装依赖。"
+fi
 npm ci
 echo '🔨 [3/4] 构建前端'
 npm run build
