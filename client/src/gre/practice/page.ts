@@ -20,9 +20,16 @@ function appendContent(target: HTMLElement, data: BankContent, urls: ReadonlyMap
     const image = new Image();
     image.src = url;
     image.alt = '原 PDF 题目或材料裁切图';
+    image.title = '点击放大查看';
     image.className = 'gre-crop';
     target.append(image);
   }
+}
+
+function selectionHint(question: GreBank['questions'][number]) {
+  if (question.type === 'text_completion') return '每空选 1 项';
+  const { min, max } = question.selection;
+  return min === max ? `选 ${min} 项` : `选 ${min}–${max} 项`;
 }
 
 export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, navigate }: GreScreenContext & { bank: GreBank; mode: GreMode }) {
@@ -83,18 +90,39 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       urls.set(id, URL.createObjectURL(blob));
     }
     view.innerHTML = `<section class="gre-practice" aria-labelledby="gre-question-title">
-      <header class="gre-practice-meta"><h1 id="gre-question-title"></h1><span>${index + 1} / ${session.queue.length}</span></header>
-      <div class="gre-stimulus"></div><div class="gre-prompt"></div>
-      <form class="gre-answer-form"><fieldset><legend>${QUESTION_TYPES[question.type]}</legend><div class="gre-choices"></div></fieldset>
-      <p class="gre-field-error" role="alert"></p><div class="gre-actions">${index > 0 && session.records?.[index - 1] ? '<button type="button" class="text-button" id="gre-previous">上一题</button>' : ''}
-      ${feedback ? `<button type="button" class="primary-button" id="gre-next">${reviewIndex === null ? '下一题' : '返回当前题'}</button>` : '<button type="submit" class="primary-button">提交答案</button>'}</div></form>
-      ${feedback ? '<section class="gre-feedback" aria-live="polite"><strong></strong><div class="gre-explanation"></div></section>' : ''}
-      <details class="gre-origin"><summary>原题与答案来源</summary><p></p></details>
+      <header class="gre-practice-meta">
+        <div class="gre-practice-heading"><h1 id="gre-question-title"></h1><span class="gre-type-badge">${QUESTION_TYPES[question.type]}</span></div>
+        <div class="gre-practice-progress"><span>${index + 1} / ${session.queue.length}</span><progress max="${session.queue.length}" value="${index + 1}"></progress></div>
+      </header>
+      <div class="gre-practice-layout">
+        <section class="gre-question-pane" aria-label="题目与材料">
+          <div class="gre-question-scroll">
+            <div class="gre-stimulus"></div>
+            <section class="gre-prompt-block">${shared.length ? '<h2>题目</h2>' : ''}<div class="gre-prompt"></div></section>
+            <details class="gre-origin"><summary>原题与答案来源</summary><p></p></details>
+          </div>
+        </section>
+        <form class="gre-answer-form gre-answer-pane">
+          <div class="gre-answer-scroll">
+            <fieldset><legend class="gre-answer-legend">${QUESTION_TYPES[question.type]} · ${selectionHint(question)}</legend><div class="gre-choices"></div></fieldset>
+            ${feedback ? '<section class="gre-feedback" aria-live="polite"><strong></strong><div class="gre-explanation"></div></section>' : ''}
+          </div>
+          <div class="gre-answer-bar">
+            <p class="gre-field-error" role="alert"></p>
+            <div class="gre-actions">
+              ${index > 0 && session.records?.[index - 1] ? '<button type="button" class="outline-button" id="gre-previous">上一题</button>' : (!feedback ? '<span class="gre-shortcut-hint">按 1–9 快选</span>' : '<span></span>')}
+              ${feedback ? `<button type="button" class="primary-button" id="gre-next">${reviewIndex === null ? '下一题' : '返回当前题'}</button>` : '<button type="submit" class="primary-button">提交答案</button>'}
+            </div>
+          </div>
+        </form>
+      </div>
+      <dialog class="gre-lightbox" aria-label="图片放大查看"><div class="gre-lightbox-head"><button type="button" class="outline-button gre-lightbox-close">关闭</button></div><img alt="原 PDF 题目或材料裁切图放大视图"></dialog>
     </section>`;
     const title = element(view, '#gre-question-title');
     title.textContent = `第 ${question.number} 题`;
     for (const material of shared) {
       const block = document.createElement('section');
+      block.className = 'gre-material-block';
       const heading = document.createElement('h2');
       heading.textContent = material.title;
       block.append(heading);
@@ -117,21 +145,44 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       const label = document.createElement('label');
       const input = document.createElement('input');
       const blank = blankFields.get(option.id);
+      const checked = (feedback?.submitted ?? session.selection).includes(option.id);
       input.type = blank || question.selection.max === 1 ? 'radio' : 'checkbox';
       input.name = blank?.name ?? 'answer';
       input.value = option.id;
-      input.checked = (feedback?.submitted ?? session.selection).includes(option.id);
+      input.checked = checked;
       input.disabled = !!feedback;
       const text = option.text ?? (question.type === 'quantitative_comparison' ? comparisonLabels[option.id] : '');
-      label.append(input, text ? `${option.label}. ${text}` : option.label);
-      if (feedback && question.answer.includes(option.id)) {
-        const mark = document.createElement('span');
-        mark.className = 'gre-correct';
-        mark.textContent = '正确选项';
-        label.append(mark);
+      const span = document.createElement('span');
+      span.className = 'gre-choice-text';
+      span.textContent = text ? `${option.label}. ${text}` : option.label;
+      label.append(input, span);
+      if (feedback) {
+        if (question.answer.includes(option.id)) {
+          label.classList.add('is-correct');
+          const mark = document.createElement('span');
+          mark.className = 'gre-correct';
+          mark.textContent = '正确选项';
+          label.append(mark);
+        } else if (checked) {
+          label.classList.add('is-wrong');
+          const mark = document.createElement('span');
+          mark.className = 'gre-wrong-mark';
+          mark.textContent = '你的选择';
+          label.append(mark);
+        }
       }
       (blank?.field ?? choices).append(label);
     }
+    const lightbox = element<HTMLDialogElement>(view, '.gre-lightbox');
+    const lightboxImage = element<HTMLImageElement>(lightbox, 'img');
+    element(lightbox, '.gre-lightbox-close').addEventListener('click', () => lightbox.close());
+    lightbox.addEventListener('click', (event) => { if (event.target === lightbox) lightbox.close(); });
+    element(view, '.gre-practice-layout').addEventListener('click', (event) => {
+      const img = event.target instanceof HTMLImageElement && event.target.classList.contains('gre-crop') ? event.target : null;
+      if (!img) return;
+      lightboxImage.src = img.src;
+      lightbox.showModal();
+    });
     const original = element(view, '.gre-origin p');
     const docs = new Map(bank.documents.map((doc) => [doc.id, doc.filename]));
     const sources = (items: SourceLocation[]) => items.map((item) => `${docs.get(item.document_id)} 第 ${item.page} 页`).join('、');
