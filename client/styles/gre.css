@@ -82,13 +82,13 @@
 #gre-overlay { position: absolute; inset: 0; touch-action: pan-x pan-y; cursor: crosshair; }
 .gre-pdf-pane:has(.gre-touch-draw[aria-pressed='true']) #gre-overlay { touch-action: none; }
 .gre-touch-draw[aria-pressed='true'] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-wash); }
-.gre-region { position: absolute; border: 2px solid #3271cd; background: #3271cd16; cursor: move; }
+.gre-region { position: absolute; border: 2px solid #4f46e5; background: #4f46e51a; cursor: move; }
 .gre-region.material { border-style: dashed; }
-.gre-region.selected { border-color: #037e64; background: #037e641d; }
-.gre-region > span:first-child { position: absolute; top: 0; left: 0; max-width: 100%; padding: 3px 5px; color: #fff; background: #245dcc; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.gre-region-grip { position: absolute; bottom: 0; right: 0; width: 15px; height: 15px; background: #245dcc; cursor: nwse-resize; }
+.gre-region.selected { border-color: #059669; background: #05966920; }
+.gre-region > span:first-child { position: absolute; top: 0; left: 0; max-width: 100%; padding: 3px 5px; color: #fff; background: #4f46e5; font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gre-region-grip { position: absolute; bottom: 0; right: 0; width: 15px; height: 15px; background: #4f46e5; cursor: nwse-resize; }
 .gre-item-fields { display: grid; gap: 9px; margin-top: 10px; }
-.gre-editor textarea { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; resize: vertical; }
+.gre-editor textarea { width: 100%; padding: 8px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--text); background: var(--field); font: inherit; resize: vertical; }
 .gre-check { display: flex; align-items: start; gap: 7px; font-size: .88rem; line-height: 1.4; }
 .gre-check input, .gre-choices input { accent-color: var(--accent); }
 .gre-editor-block .gre-actions { margin-top: 5px; }
@@ -101,9 +101,9 @@
 .gre-type-badge { padding: 3px 9px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-wash); color: var(--accent); font-size: .78rem; font-weight: 600; white-space: nowrap; }
 .gre-group-badge { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--field); color: var(--muted); font-size: .78rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gre-star-button { min-height: 32px; padding: 0 10px; font-size: .8rem; }
-.gre-star-button[aria-pressed='true'] { border-color: #f59e0b; background: #fef3c7; color: #92400e; }
+.gre-star-button[aria-pressed='true'] { border-color: #f59e0b80; background: #fef3c7; color: #92400e; }
 @media (prefers-color-scheme: dark) {
-  .gre-star-button[aria-pressed='true'] { border-color: #b45309; background: #451a03; color: #fcd34d; }
+  .gre-star-button[aria-pressed='true'] { border-color: #f59e0b55; background: #f59e0b22; color: #fbbf24; }
 }
 .gre-timer { color: var(--muted); font: .82rem var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #gre-sheet-open { min-height: 32px; padding: 0 10px; font-size: .8rem; }
