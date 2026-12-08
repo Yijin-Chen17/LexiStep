@@ -370,6 +370,26 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
 .active-book { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 17px 0; margin-top: 23px; border-block: 1px solid var(--line); }
 .active-book h2 { font-size: 1rem; }
 .active-book p { margin-top: 6px; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.deck-units { margin-top: 24px; }
+.units-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.units-head h2 { font-size: 1.05rem; }
+.units-subtitle { margin-top: 5px; color: var(--muted); font-size: .84rem; }
+.units-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.unit-size-label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .84rem; }
+.unit-size-label select { min-height: 36px; padding: 0 10px; font-size: .84rem; }
+.unit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.unit-card { display: grid; gap: 10px; padding: 15px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.unit-card.is-active { border-color: var(--accent-line); background: var(--accent-wash); }
+.unit-card.is-done { background: var(--frame); }
+.unit-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.unit-card-head h3 { font-size: .95rem; font-weight: 650; }
+.unit-badge { padding: 2px 8px; border-radius: 999px; background: var(--field); color: var(--muted); font-size: .74rem; font-weight: 600; white-space: nowrap; }
+.unit-badge.is-active { background: var(--surface); color: var(--accent); border: 1px solid var(--accent-line); }
+.unit-badge.is-done { background: var(--right-wash); color: var(--right); }
+.unit-range { color: var(--muted); font-size: .82rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.unit-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.unit-card-foot span { color: var(--muted); font: .8rem var(--mono); font-variant-numeric: tabular-nums; }
+.unit-card-foot .outline-button, .unit-card-foot .text-button { min-height: 34px; padding: 0 10px; font-size: .8rem; }
 .plan-page { max-width: 1010px; }
 .plan-form { max-width: 690px; }
 .plan-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(110px, 150px); align-items: center; gap: 18px; padding: 19px 0; border-top: 1px solid var(--line); }

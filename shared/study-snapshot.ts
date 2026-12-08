@@ -9,6 +9,7 @@ export interface StudyPlan {
   mode: AnswerMode;
   timeZone: string;
   repetitions?: number;
+  unitSize?: number;
 }
 
 export interface DailyStudy {
@@ -40,8 +41,8 @@ export interface StudySnapshot {
 
 export const BUILTIN_ID = 'gre';
 export const STORAGE_KEY = 'lexistep.study.v1';
-export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2 } as const;
-export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8 };
+export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2, unitSize: 50 } as const;
+export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8, minUnitSize: 5, unitSize: 500 };
 
 export function createSnapshot(): StudySnapshot {
   return { version: 1, learningVersion: 2, activeDeck: BUILTIN_ID, imports: {}, decks: {}, practiceKind: 'normal', plan: null, daily: null };
@@ -53,10 +54,13 @@ export function validatePlan(value: unknown): StudyPlan | null {
       (value.mode !== 'text' && value.mode !== 'choice') || typeof value.timeZone !== 'string') return null;
   const repetitions = value.repetitions;
   if (repetitions !== undefined && (!isInteger(repetitions) || repetitions < 1 || repetitions > PLAN_LIMITS.repetitions)) return null;
+  const unitSize = value.unitSize;
+  if (unitSize !== undefined && (!isInteger(unitSize) || unitSize < PLAN_LIMITS.minUnitSize || unitSize > PLAN_LIMITS.unitSize)) return null;
   try {
     const timeZone = new Intl.DateTimeFormat('en', { timeZone: value.timeZone }).resolvedOptions().timeZone;
     return { newWords: value.newWords, reviews: value.reviews, mode: value.mode, timeZone,
-      ...(repetitions === undefined ? {} : { repetitions }) };
+      ...(repetitions === undefined ? {} : { repetitions }),
+      ...(unitSize === undefined ? {} : { unitSize }) };
   } catch {
     return null;
   }

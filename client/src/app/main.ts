@@ -1,7 +1,7 @@
 import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabulary } from '../vocabulary/vocabulary.ts';
 import { BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
-  beginLearning, dailyAllowance, dailyProgress, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
+  beginLearning, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
   refillLearning, restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
 } from '../vocabulary/study.ts';
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
@@ -53,6 +53,8 @@ let listPage = 0;
 let query = '';
 type VocabFilter = 'all' | 'unlearned' | 'due' | 'mistake' | 'custom';
 let vocabFilter: VocabFilter = 'all';
+type UnitFilter = 'all' | 'pending' | 'done';
+let unitFilter: UnitFilter = 'all';
 let justImportedWordDeck: string | null = null;
 let composing = false;
 let compositionEndedAt = -Infinity;
@@ -505,6 +507,17 @@ function renderHome() {
   </div>`;
 }
 
+function unitSizeForPlan() {
+  return snapshot.plan?.unitSize ?? PLAN_DEFAULTS.unitSize;
+}
+
+function startNextLearning(now = Date.now()) {
+  if (progress.learning) return beginLearning(snapshot, progress, deck, now);
+  const nextSection = deckSections(progress, deck, unitSizeForPlan()).find((section) => section.learned < section.total);
+  if (!nextSection) return null;
+  return beginLearning(snapshot, progress, deck, now, { range: { start: nextSection.start, end: nextSection.end } });
+}
+
 function renderWords() {
   const plan = snapshot.plan;
   if (!plan) return renderPlanSettings(true);
@@ -520,13 +533,18 @@ function renderWords() {
   const withinLimit = Math.min(due, reviewLeft);
   const reviewDeck = withinLimit ? nextReviewDeck(today) : null;
   const pending = progress.learning;
+  const unitSize = unitSizeForPlan();
+  const sections = deckSections(progress, deck, unitSize);
+  const learnedCount = deckLearnedCount(progress, deck);
+  const remainingWords = Math.max(0, deck.eligible.length - learnedCount);
   const canLearn = plan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (!!pending || !!newLeft);
-  const deckDone = progress.offset >= deck.eligible.length;
+  const deckDone = remainingWords === 0;
+  const activeSection = pending?.range ? sections.find((section) => section.start === pending.range!.start && section.end === pending.range!.end) : undefined;
   const newCaption = day.normal >= plan.newWords ? '今日新词目标已完成'
     : !plan.reviews ? '复习上限为 0，已暂停安排新词'
-    : pending ? '继续当前批次的记忆与复测'
+    : pending ? (activeSection ? `继续第 ${activeSection.index + 1} 板块（第 ${activeSection.start + 1}–${activeSection.end} 词）` : '继续当前批次的记忆与复测')
     : !newLeft ? '今日新词额度已分配或复习安排较满'
-    : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, deck.eligible.length - progress.offset)} 个新词`;
+    : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, remainingWords)} 个新词`;
   const reviewCaption = !plan.reviews ? '已暂停每日复习'
     : !due ? '今天没有到期单词' : due > reviewLeft ? `${due} 个到期，今天还可复习 ${withinLimit} 个` : `${due} 个到期待复习`;
   view.innerHTML = `<div class="hub-page">
@@ -569,6 +587,19 @@ function renderWords() {
     </section>
     <section class="active-book" aria-labelledby="active-book-label"><div><h2 id="active-book-label">当前词库</h2><p id="active-book-name"></p></div>
       <a class="outline-button" href="#vocabulary">查看词库</a></section>
+    <section class="deck-units" aria-labelledby="units-heading">
+      <div class="units-head">
+        <div>
+          <h2 id="units-heading">词库板块</h2>
+          <p class="units-subtitle">共 ${sections.length} 个板块 · 每板块 ${unitSize} 词，可直接任选后面的板块开始背诵</p>
+        </div>
+        <div class="units-controls">
+          <div class="gre-filter-pills" id="unit-filter-pills" role="group" aria-label="板块筛选"></div>
+          <label class="unit-size-label">每板块词数 <select id="unit-size-select" aria-label="每板块词数"></select></label>
+        </div>
+      </div>
+      <div class="unit-grid" id="unit-grid"></div>
+    </section>
   </div>`;
   const stats = studyStatsSummary(now);
   element(view, '#stat-days').textContent = `${stats.studyDays} 天`;
@@ -596,7 +627,100 @@ function renderWords() {
     col.append(value, track, label);
     chart.append(col);
   }
-  element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${progress.offset + (progress.learning?.items.filter((item) => item.stage === 'mastered').length ?? 0)} / ${deck.eligible.length} 个词`;
+  element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${learnedCount} / ${deck.eligible.length} 个词`;
+
+  const activePlan = plan;
+  const sizeSelect = element<HTMLSelectElement>(view, '#unit-size-select');
+  const presets = [...new Set([20, 30, 50, 100, 150, 200, unitSize])].sort((a, b) => a - b);
+  for (const size of presets) sizeSelect.add(new Option(`${size} 词`, String(size)));
+  sizeSelect.value = String(unitSize);
+  sizeSelect.addEventListener('change', () => {
+    const nextSize = Number(sizeSelect.value);
+    const updatedPlan = validatePlan({ ...activePlan, unitSize: nextSize });
+    if (!updatedPlan) return;
+    snapshot.plan = updatedPlan;
+    void persist();
+    renderWords();
+  });
+
+  function renderUnitCards() {
+    const pendingCount = sections.filter((s) => s.learned < s.total).length;
+    const doneCount = sections.length - pendingCount;
+    const pillsWrap = element(view, '#unit-filter-pills');
+    const pills: [UnitFilter, string][] = [
+      ['all', `全部 (${sections.length})`],
+      ['pending', `未学完 (${pendingCount})`],
+      ['done', `已完成 (${doneCount})`],
+    ];
+    pillsWrap.replaceChildren(...pills.map(([key, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gre-filter-pill';
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', String(unitFilter === key));
+      btn.addEventListener('click', () => { unitFilter = key; renderUnitCards(); });
+      return btn;
+    }));
+
+    const filtered = sections.filter((section) =>
+      unitFilter === 'pending' ? section.learned < section.total
+      : unitFilter === 'done' ? section.learned === section.total : true);
+    const grid = element(view, '#unit-grid');
+    if (!filtered.length) {
+      grid.innerHTML = '<p class="empty-state">当前筛选下没有板块。</p>';
+      return;
+    }
+    grid.replaceChildren(...filtered.map((section) => {
+      const finished = section.learned === section.total;
+      const card = document.createElement('article');
+      card.className = `unit-card${section.active ? ' is-active' : ''}${finished ? ' is-done' : ''}`;
+      const head = document.createElement('div');
+      head.className = 'unit-card-head';
+      const title = document.createElement('h3');
+      title.textContent = `第 ${section.index + 1} 板块`;
+      const badge = document.createElement('span');
+      badge.className = `unit-badge${section.active ? ' is-active' : finished ? ' is-done' : ''}`;
+      badge.textContent = section.active ? '正在学习' : finished ? '已学完' : section.learned > 0 ? '进行中' : '未开始';
+      head.append(title, badge);
+
+      const rangeText = document.createElement('p');
+      rangeText.className = 'unit-range';
+      rangeText.textContent = `第 ${section.start + 1}–${section.end} 词 · ${section.firstTerm} … ${section.lastTerm}`;
+
+      const bar = document.createElement('progress');
+      bar.max = section.total;
+      bar.value = section.learned;
+
+      const foot = document.createElement('div');
+      foot.className = 'unit-card-foot';
+      const countText = document.createElement('span');
+      countText.textContent = `${section.learned} / ${section.total} 词`;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = section.active || !finished ? 'outline-button' : 'text-button';
+      btn.textContent = section.active ? '继续本板块' : finished ? '重背本板块' : '开始本板块';
+      const quotaAvailable = activePlan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (section.active ? !!pending : !!newLeft || !!pending);
+      btn.disabled = !quotaAvailable;
+      btn.addEventListener('click', () => {
+        if (!section.active && pending && pending.items.some((item) => item.stage !== 'mastered')) {
+          const activeLabel = activeSection ? `第 ${activeSection.index + 1} 板块` : '当前批次';
+          const count = pending.items.filter((item) => item.stage !== 'mastered').length;
+          if (!window.confirm(`${activeLabel}还有 ${count} 个词正在记忆中，切换到第 ${section.index + 1} 板块将替换当前待学批次，继续吗？`)) return;
+        }
+        snapshot.practiceKind = 'normal';
+        if (!beginLearning(snapshot, progress, deck, Date.now(), { range: { start: section.start, end: section.end }, restart: finished })) {
+          renderWords();
+          return;
+        }
+        persist();
+        navigate('practice', true);
+      });
+      foot.append(countText, btn);
+      card.append(head, rangeText, bar, foot);
+      return card;
+    }));
+  }
+  renderUnitCards();
 }
 
 function renderPlanSettings(first: boolean) {
@@ -611,6 +735,8 @@ function renderPlanSettings(first: boolean) {
         <input id="daily-reviews" name="reviews" type="number" value="${plan.reviews}" min="0" max="${PLAN_LIMITS.reviews}" step="1" required aria-describedby="daily-reviews-hint"></div>
       <div class="plan-field"><div><label for="repetitions">每词连续答对次数</label><p id="repetitions-hint">达到次数后安排一次延迟复测。修改后从下一批新词生效。</p></div>
         <input id="repetitions" type="number" value="${plan.repetitions ?? PLAN_DEFAULTS.repetitions}" min="1" max="${PLAN_LIMITS.repetitions}" step="1" required aria-describedby="repetitions-hint"></div>
+      <div class="plan-field"><div><label for="unit-size">每板块词数</label><p id="unit-size-hint">按该数量把词库分成若干学习板块，可直接选择背诵后面的板块。</p></div>
+        <input id="unit-size" type="number" value="${plan.unitSize ?? PLAN_DEFAULTS.unitSize}" min="${PLAN_LIMITS.minUnitSize}" max="${PLAN_LIMITS.unitSize}" step="1" required aria-describedby="unit-size-hint"></div>
       <div class="plan-field"><div><label for="default-mode">默认答题方式</label><p id="default-mode-hint">开始新一轮时使用。作答前仍可在练习中切换。</p></div>
         <select id="default-mode" name="mode" aria-describedby="default-mode-hint"><option value="text">中文输入</option><option value="choice">选择释义</option></select></div>
       <p class="plan-time" id="plan-time"></p>
@@ -629,7 +755,9 @@ function renderPlanSettings(first: boolean) {
     const submit = element<HTMLButtonElement>(form, '[type="submit"]');
     if (submit.disabled) return;
     const nextPlan = validatePlan({ newWords: element<HTMLInputElement>(form, '#daily-new').valueAsNumber,
-      reviews: element<HTMLInputElement>(form, '#daily-reviews').valueAsNumber, mode: mode.value, timeZone, repetitions: element<HTMLInputElement>(form, '#repetitions').valueAsNumber });
+      reviews: element<HTMLInputElement>(form, '#daily-reviews').valueAsNumber, mode: mode.value, timeZone,
+      repetitions: element<HTMLInputElement>(form, '#repetitions').valueAsNumber,
+      unitSize: element<HTMLInputElement>(form, '#unit-size').valueAsNumber });
     const error = element(form, '#plan-error');
     if (!nextPlan) {
       error.textContent = '请填写有效的每日新词数和复习上限。';
@@ -691,10 +819,10 @@ function renderPractice(focusAnswer = false) {
     const batch = progress.learning;
     if (!batch) {
       const available = learningAllowance(snapshot, now);
-      const done = progress.offset >= deck.eligible.length;
+      const done = deckLearnedCount(progress, deck) >= deck.eligible.length;
       const next = available ? `<button class="primary-button" type="button" data-action="${done ? 'restart-dashboard' : 'study-new'}">${done ? '重新学习词库' : '学习下一批'}</button>` : '';
       return renderCompletion(done ? '本词库已学完' : '可以休息一下',
-        available ? '继续学习，或回到背单词首页开始今日检测。' : '今日新词额度已分配，或复习安排较满。',
+        available ? '继续学习，或回到背单词首页选择其他板块与今日检测。' : '今日新词额度已分配，或复习安排较满。',
         `${next}<a class="outline-button" href="#words">返回背单词</a>`);
     }
     if (refillLearning(snapshot, progress, deck, now)) persist();
@@ -709,8 +837,10 @@ function renderPractice(focusAnswer = false) {
     const base = deck.byId.get(item.id);
     if (!base) return renderCompletion('词库中找不到当前单词', '返回背单词首页后可以重新选择词库。');
     const word = wordForPractice(progress, base);
+    const sectionTag = batch.range ? `第 ${Math.floor(batch.range.start / unitSizeForPlan()) + 1} 板块 · ` : '';
     if (item.stage === 'intro') {
       view.innerHTML = `<div class="practice-page"><div class="exercise">
+        ${sectionTag ? `<p class="practice-stage">${sectionTag}新词初看</p>` : ''}
         <h1 class="word" id="word" lang="en" tabindex="-1"></h1>
         <div class="practice-intro"><div class="definition" id="definition"></div>
           <div class="answer-actions"><button class="primary-button" type="button" data-action="remember">记住了，开始练习</button></div>
@@ -730,7 +860,7 @@ function renderPractice(focusAnswer = false) {
       batch.prompt = newPrompt(`${now}-${++roundSequence}`, [word.id], batch.mode);
       persist();
     }
-    const label = item.stage === 'checkpoint' ? '延迟复测' : `连续答对 ${item.streak} / ${batch.target}`;
+    const label = `${sectionTag}${item.stage === 'checkpoint' ? '延迟复测' : `连续答对 ${item.streak} / ${batch.target}`}`;
     return renderWordPrompt(batch.prompt, word, flow, label, deck.eligible, focusAnswer);
   }
 
@@ -1221,7 +1351,7 @@ const actions = {
   normal: () => {
     if (!snapshot.plan) return navigate('words');
     snapshot.practiceKind = 'normal';
-    beginLearning(snapshot, progress, deck, Date.now());
+    startNextLearning(Date.now());
     persist();
     navigate('practice', true);
   },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createSnapshot, parseSnapshot } from '../shared/study-snapshot.ts';
 import { rememberWord, selectLearningWord } from '../client/src/vocabulary/learning.ts';
 import { openDailyQuiz, settleQuiz } from '../client/src/vocabulary/quiz.ts';
-import { beginLearning, createProgress, dailyProgress, learningAllowance, newPrompt, restoreProgress, settleLearning, wordForPractice } from '../client/src/vocabulary/study.ts';
+import { beginLearning, createProgress, dailyProgress, deckLearnedCount, deckSections, learningAllowance, newPrompt, restoreProgress, settleLearning, wordForPractice } from '../client/src/vocabulary/study.ts';
 import { isCorrect, readVocabulary } from '../client/src/vocabulary/vocabulary.ts';
 
 const now = Date.parse('2026-12-02T08:00:00Z');
@@ -124,4 +124,34 @@ test('migrates old default repetitions once while preserving later explicit sett
   const reloaded = parseSnapshot(JSON.stringify(migrated));
   assert.equal(reloaded.plan.repetitions, 3);
   assert.equal(restoreProgress(reloaded.decks.gre, deck).learning.target, 3);
+});
+
+test('supports jumping directly to a later deck section without starting from the beginning', () => {
+  const many = readVocabulary(Array.from({ length: 16 }, (_, i) => `word${String.fromCharCode(97 + i)},释义${i}`).join('\n'));
+  const large = { id: 'gre', name: 'Large', words: many, eligible: many, byId: new Map(many.map((word) => [word.id, word])) };
+  const snapshot = { ...createSnapshot(), plan: { ...plan, newWords: 16, repetitions: 2, unitSize: 6 } };
+  const progress = snapshot.decks.gre = createProgress();
+  const initialSections = deckSections(progress, large, 6);
+  assert.deepEqual(initialSections.map((s) => [s.start, s.end, s.learned]), [[0, 6, 0], [6, 12, 0], [12, 16, 0]]);
+
+  const batch = beginLearning(snapshot, progress, large, now, { range: { start: 12, end: 16 } });
+  assert.deepEqual(batch.items.map((item) => item.id), many.slice(12, 16).map((w) => w.id));
+  assert.deepEqual(batch.range, { start: 12, end: 16 });
+
+  const reloaded = parseSnapshot(JSON.stringify(snapshot));
+  const restored = reloaded.decks.gre = restoreProgress(reloaded.decks.gre, large);
+  assert.deepEqual(restored.learning.range, { start: 12, end: 16 });
+  assert.equal(restored.learning.items[0].id, many[12].id);
+
+  const item = restored.learning.items[0];
+  item.stage = 'checkpoint';
+  restored.learning.prompt = newPrompt('section-check', [item.id], 'text');
+  restored.learning.prompt.input = '释义12';
+  restored.learning.prompt.feedback = { source: 'text', automatic: true, manual: null, selected: null };
+  assert.equal(settleLearning(reloaded, restored, item, many[12], now, large), true);
+  assert.equal(restored.offset, 0);
+  assert.equal(deckLearnedCount(restored, large), 1);
+  assert.deepEqual(reloaded.history?.['2026-12-02'], { normal: 1, review: 0 });
+  const updatedSections = deckSections(restored, large, 6);
+  assert.deepEqual(updatedSections.map((s) => [s.learned, s.active]), [[0, false], [0, false], [1, true]]);
 });

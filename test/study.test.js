@@ -181,6 +181,8 @@ test('validates setup, persists it, and keeps legacy study data when setup is mi
   assert.equal(validatePlan({ ...shanghaiPlan, newWords: 0 }), null);
   assert.equal(validatePlan({ ...shanghaiPlan, reviews: 0 }).reviews, 0);
   assert.equal(validatePlan({ ...shanghaiPlan, reviews: 1.5 }), null);
+  assert.equal(validatePlan({ ...shanghaiPlan, unitSize: 4 }), null);
+  assert.equal(validatePlan({ ...shanghaiPlan, unitSize: 50 }).unitSize, 50);
   assert.equal(validatePlan({ ...shanghaiPlan, timeZone: 'Neverland/Elsewhere' }), null);
   const configured = parseSnapshot(JSON.stringify({ ...snapshot, plan: shanghaiPlan }));
   assert.deepEqual(configured.plan, shanghaiPlan);

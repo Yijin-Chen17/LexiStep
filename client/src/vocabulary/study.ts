@@ -1,7 +1,7 @@
 import { isCorrect, normalizeAnswer, personalMeaning, withPersonalMeanings } from './vocabulary.ts';
 import { dueReviews, nextMemory, PLANNING_DAYS, reviewLoad, studyDay } from './review.ts';
 import { addLearningWords, finishRecall, isLearningWord, LEARNING_BATCH_SIZE, startLearning } from './learning.ts';
-import type { LearningBatch, LearningWord } from './learning.ts';
+import type { LearningBatch, LearningRange, LearningWord } from './learning.ts';
 
 import { PLAN_DEFAULTS, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 
@@ -106,6 +106,16 @@ export function initializeReviewHistory(snapshot: StudySnapshot, progress: Vocab
   return true;
 }
 
+function recordDailyHistory(snapshot: StudySnapshot, nextDaily: DailyStudy) {
+  snapshot.daily = nextDaily;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(nextDaily.date)) {
+    const entries = Object.entries({ ...(snapshot.history ?? {}), [nextDaily.date]: { normal: nextDaily.normal, review: nextDaily.review } })
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-366);
+    snapshot.history = Object.fromEntries(entries);
+  }
+}
+
 export function settleDailyQuestion(snapshot: StudySnapshot, progress: VocabularyProgress, kind: PracticeKind, roundId: string, index: number, now = Date.now()) {
   if (!snapshot.plan) return false;
   const remaining = kind === 'normal' ? newWordAllowance(snapshot, now) : dailyAllowance(snapshot, kind, now);
@@ -115,14 +125,7 @@ export function settleDailyQuestion(snapshot: StudySnapshot, progress: Vocabular
   const id = round?.queue[index];
   if (kind === 'review' && !progress.memory?.some((record) => record.id === id && record.dueDay <= today)) return false;
   if (!round || id === undefined || !remaining || !settleQuestion(progress, kind, roundId, index, now)) return false;
-  const nextDaily = { ...daily, [kind]: daily[kind] + 1 };
-  snapshot.daily = nextDaily;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(nextDaily.date)) {
-    const entries = Object.entries({ ...(snapshot.history ?? {}), [nextDaily.date]: { normal: nextDaily.normal, review: nextDaily.review } })
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-366);
-    snapshot.history = Object.fromEntries(entries);
-  }
+  recordDailyHistory(snapshot, { ...daily, [kind]: daily[kind] + 1 });
   scheduleMemory(snapshot, progress, id, round.results[index], now);
   return true;
 }
@@ -214,13 +217,29 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
   let learning: LearningBatch | null = null;
   if (isRecord(batch) && isSafeInteger(batch.step) && batch.step >= 0 && isInteger(batch.target) && batch.target >= 1 &&
       batch.target <= PLAN_LIMITS.repetitions && Array.isArray(batch.items) && batch.items.length > 0 &&
-      batch.items.length <= deck.eligible.length - offset && batch.items.every(isLearningWord) &&
-      batch.items.every((item, index) => item.id === deck.eligible[offset + index]?.id)) {
-    const batchMode = batch.mode === 'choice' ? 'choice' : 'text';
-    const prompt = restoreRound(batch.prompt, terms, batchMode, 1);
-    const active = batch.items.find((item) => item.id === prompt?.queue[0]);
-    learning = { items: batch.items, step: batch.step, target: batch.target, mode: batchMode,
-      prompt: prompt && !prompt.results.length && (active?.stage === 'recall' || active?.stage === 'checkpoint') ? prompt : null };
+      batch.items.every(isLearningWord)) {
+    let validItems = false;
+    let range: LearningRange | undefined;
+    if (isRecord(batch.range) && isInteger(batch.range.start) && isInteger(batch.range.end) &&
+        batch.range.start >= 0 && batch.range.start < batch.range.end && batch.range.end <= deck.eligible.length) {
+      const allowed = new Set(deck.eligible.slice(batch.range.start, batch.range.end).map((word) => word.id));
+      const ids = batch.items.map((item) => item.id);
+      if (new Set(ids).size === ids.length && ids.every((id) => allowed.has(id))) {
+        validItems = true;
+        range = { start: batch.range.start, end: batch.range.end };
+      }
+    } else if (batch.items.length <= deck.eligible.length - offset &&
+        batch.items.every((item, index) => item.id === deck.eligible[offset + index]?.id)) {
+      validItems = true;
+    }
+    if (validItems) {
+      const batchMode = batch.mode === 'choice' ? 'choice' : 'text';
+      const prompt = restoreRound(batch.prompt, terms, batchMode, 1);
+      const active = batch.items.find((item) => item.id === prompt?.queue[0]);
+      learning = { items: batch.items, step: batch.step, target: batch.target, mode: batchMode,
+        ...(range ? { range } : {}),
+        prompt: prompt && !prompt.results.length && (active?.stage === 'recall' || active?.stage === 'checkpoint') ? prompt : null };
+    }
   }
   return {
     mode,
@@ -246,8 +265,75 @@ export function learningAllowance(snapshot: StudySnapshot, now = Date.now()) {
   return Math.max(0, newWordAllowance(snapshot, now) - reserved);
 }
 
-export function beginLearning(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number, restart = false) {
+export function learnedWordSet(progress: VocabularyProgress, deck: VocabularyDeck) {
+  const learned = new Set<string>();
+  if (progress.memory === null) {
+    for (const word of deck.eligible.slice(0, progress.offset)) learned.add(word.id);
+  } else {
+    for (const record of progress.memory) learned.add(record.id);
+  }
+  for (const item of progress.learning?.items ?? []) {
+    if (item.stage === 'mastered') learned.add(item.id);
+  }
+  return learned;
+}
+
+export function deckLearnedCount(progress: VocabularyProgress, deck: VocabularyDeck) {
+  const learned = learnedWordSet(progress, deck);
+  let count = 0;
+  for (const word of deck.eligible) if (learned.has(word.id)) count += 1;
+  return count;
+}
+
+export function deckSections(progress: VocabularyProgress, deck: VocabularyDeck, unitSize: number) {
+  const size = Math.max(PLAN_LIMITS.minUnitSize, Math.min(PLAN_LIMITS.unitSize, Math.floor(unitSize) || PLAN_DEFAULTS.unitSize));
+  const learned = learnedWordSet(progress, deck);
+  const sections: { index: number; start: number; end: number; total: number; learned: number; firstTerm: string; lastTerm: string; active: boolean }[] = [];
+  for (let start = 0, index = 0; start < deck.eligible.length; start += size, index += 1) {
+    const end = Math.min(deck.eligible.length, start + size);
+    const slice = deck.eligible.slice(start, end);
+    let done = 0;
+    for (const word of slice) if (learned.has(word.id)) done += 1;
+    const range = progress.learning?.range;
+    const active = !!range && range.start === start && range.end === end;
+    sections.push({
+      index, start, end, total: slice.length, learned: done,
+      firstTerm: slice[0]?.term ?? '', lastTerm: slice.at(-1)?.term ?? '', active,
+    });
+  }
+  return sections;
+}
+
+function unlearnedInRange(progress: VocabularyProgress, deck: VocabularyDeck, start: number, end: number, exclude: ReadonlySet<string> = new Set()) {
+  const learned = learnedWordSet(progress, deck);
+  return deck.eligible.slice(start, end)
+    .map((word) => word.id)
+    .filter((id) => !learned.has(id) && !exclude.has(id));
+}
+
+export function beginLearning(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number,
+  options: boolean | { restart?: boolean; range?: LearningRange } = false) {
   if (!snapshot.plan) return progress.learning;
+  const restart = typeof options === 'boolean' ? options : !!options.restart;
+  const range = typeof options === 'object' ? options.range : undefined;
+  if (range) {
+    const sameRange = progress.learning?.range?.start === range.start && progress.learning?.range?.end === range.end;
+    if (progress.learning && sameRange && !restart) {
+      refillLearning(snapshot, progress, deck, now);
+      return progress.learning;
+    }
+    progress.learning = null;
+    const size = Math.min(LEARNING_BATCH_SIZE, learningAllowance(snapshot, now));
+    if (!size) return null;
+    const candidates = restart
+      ? deck.eligible.slice(range.start, range.end).map((word) => word.id)
+      : unlearnedInRange(progress, deck, range.start, range.end);
+    const ids = candidates.slice(0, size);
+    if (!ids.length) return null;
+    progress.normal = null;
+    progress.learning = startLearning(ids, snapshot.plan.repetitions ?? PLAN_DEFAULTS.repetitions, snapshot.plan.mode, range);
+    return progress.learning;
+  }
   if (progress.learning) {
     refillLearning(snapshot, progress, deck, now);
     return progress.learning;
@@ -268,6 +354,13 @@ export function refillLearning(snapshot: StudySnapshot, progress: VocabularyProg
   const active = batch.items.filter((item) => item.stage !== 'mastered').length;
   const count = Math.min(LEARNING_BATCH_SIZE - active, learningAllowance(snapshot, now));
   if (count <= 0) return false;
+  if (batch.range) {
+    const existing = new Set(batch.items.map((item) => item.id));
+    const ids = unlearnedInRange(progress, deck, batch.range.start, batch.range.end, existing).slice(0, count);
+    if (!ids.length) return false;
+    addLearningWords(batch, ids);
+    return true;
+  }
   const start = progress.offset + batch.items.length;
   const ids = deck.eligible.slice(start, start + count).map((word) => word.id);
   if (!ids.length) return false;
@@ -294,16 +387,16 @@ export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProg
   if (!correct) markMistake(progress, word.id, now);
   if (mastered) {
     const day = dailyProgress(snapshot, now);
-    snapshot.daily = { ...day, normal: day.normal + 1 };
+    recordDailyHistory(snapshot, { ...day, normal: day.normal + 1 });
     const prior = progress.learnedToday?.date === day.date ? progress.learnedToday.ids : [];
     progress.learnedToday = { date: day.date, ids: [...new Set([...prior, item.id])] };
     scheduleMemory(snapshot, progress, item.id, true, now);
     while (batch.items[0]?.stage === 'mastered') {
       batch.items.shift();
-      progress.offset += 1;
+      if (!batch.range) progress.offset += 1;
     }
     if (deck) refillLearning(snapshot, progress, deck, now);
-    if (!batch.items.length) progress.learning = null;
+    if (!batch.items.length || batch.items.every((entry) => entry.stage === 'mastered')) progress.learning = null;
   }
   return true;
 }

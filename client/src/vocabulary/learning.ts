@@ -15,17 +15,23 @@ export interface LearningWord {
   dueTime: number;
 }
 
+export interface LearningRange {
+  start: number;
+  end: number;
+}
+
 export interface LearningBatch {
   items: LearningWord[];
   step: number;
   target: number;
   mode: AnswerMode;
   prompt: StudyRound | null;
+  range?: LearningRange;
 }
 
-export function startLearning(ids: string[], target: number, mode: AnswerMode): LearningBatch {
+export function startLearning(ids: string[], target: number, mode: AnswerMode, range?: LearningRange): LearningBatch {
   return { items: ids.map((id) => ({ id, stage: 'intro', streak: 0, dueStep: 0, dueTime: 0 })),
-    step: 0, target, mode, prompt: null };
+    step: 0, target, mode, prompt: null, ...(range ? { range } : {}) };
 }
 
 export function addLearningWords(batch: LearningBatch, ids: string[]) {
