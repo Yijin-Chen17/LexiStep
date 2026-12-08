@@ -1,6 +1,7 @@
 import { QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import { writeBundle } from '../bundle.ts';
 import { randomGreId } from '../crypto.ts';
+import { pushGreBank } from '../sync.ts';
 import { parseAnswerTable, splitAnswerKey, suggestQuestionBoxes, textRows } from '../importer/extract.ts';
 import { scanMixedPdf } from '../importer/mixed.ts';
 import { cropPage, openPdf, pageText, paintCrop, paintPage } from '../importer/pdf.ts';
@@ -44,7 +45,7 @@ export function downloadZip(blob: Blob, id: string) {
   setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
-export async function mountEditor(view: HTMLElement, { store, draft, navigate, signal }: GreScreenContext & { draft: GreDraft }) {
+export async function mountEditor(view: HTMLElement, { store, draft, navigate, signal, accountId }: GreScreenContext & { draft: GreDraft }) {
   view.innerHTML = `<section class="gre-page gre-editor">
     <div class="page-intro"><div><h1>校对 PDF 题目</h1><p class="page-subtitle" id="gre-draft-title"></p></div><a class="outline-button" href="#gre">返回题库</a></div>
     <div class="gre-editor-layout">
@@ -776,6 +777,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       if (removed && !window.confirm(`这次更新会从题库移除 ${removed} 道原有题目。继续更新吗？`)) return;
       $<HTMLButtonElement>('#gre-cancel').hidden = true;
       await store.importBank(result.bank, result.assets, existing);
+      void pushGreBank(accountId, store, result.bank).catch(() => {});
       if (!signal.aborted) navigate(`gre/bank/${result.bank.bank_id}`);
     } else {
       const zip = await writeBundle(result.bank, result.assets, result.report);

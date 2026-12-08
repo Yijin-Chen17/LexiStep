@@ -12,7 +12,32 @@
 .gre-bank-row p { margin-top: 6px; color: var(--muted); font-size: .85rem; }
 .gre-draft-list { margin-top: 28px; }
 .gre-draft-list h2, .gre-editor-block h2 { font-size: 1rem; }
-.gre-import-form, .gre-bank-start { display: grid; gap: 16px; max-width: 500px; }
+.gre-import-form, .gre-bank-start { display: grid; gap: 16px; max-width: 640px; }
+.gre-start-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.gre-bank-heading { min-width: 0; }
+.gre-rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.gre-rename-form input { min-height: 38px; padding: 6px 10px; min-width: min(260px, 70vw); }
+.gre-danger-link:hover { color: var(--wrong); }
+.gre-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
+.gre-stat-card { display: grid; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--frame); }
+.gre-stat-card span { color: var(--muted); font-size: .8rem; }
+.gre-stat-card strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.gre-question-section { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
+.gre-qlist-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.gre-qlist-head h2 { font-size: 1.05rem; }
+.gre-qlist-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.gre-qlist-controls input[type='search'], .gre-qlist-controls select { min-height: 36px; padding: 0 10px; font-size: .85rem; }
+.gre-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.gre-filter-pill { min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: .82rem; }
+.gre-filter-pill[aria-pressed='true'] { border-color: var(--accent-line); background: var(--accent-wash); color: var(--accent); font-weight: 600; }
+.gre-question-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.gre-question-table th, .gre-question-table td { padding: 10px 8px; border-bottom: 1px solid var(--quiet-line); text-align: left; }
+.gre-question-table th { color: var(--quiet); background: var(--field); font-size: .8rem; font-weight: 600; }
+.gre-status-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--field); color: var(--muted); font-size: .78rem; }
+.gre-status-badge.is-right { background: var(--right-wash); color: var(--right); }
+.gre-status-badge.is-wrong { background: var(--wrong-wash); color: var(--wrong); }
+.gre-star-mini { border: 0; background: transparent; padding: 2px 6px; font-size: 1rem; color: var(--quiet); }
+.gre-star-mini[aria-pressed='true'] { color: #d97706; }
 .gre-import-form label, .gre-bank-start label, .gre-field, .gre-item-fields label:not(.gre-check) { display: grid; gap: 6px; font-size: .9rem; }
 .gre-import-form input, .gre-item-fields input:not([type='checkbox']), .gre-toolbar input { min-height: 40px; min-width: 0; padding: 7px 9px; }
 .gre-import-form input { width: 100%; }
@@ -70,10 +95,18 @@
 .app:has(.gre-practice:not(.gre-completion)) { height: 100dvh; }
 .workspace:has(.gre-practice:not(.gre-completion)), .view:has(.gre-practice:not(.gre-completion)) { min-height: 0; }
 .gre-practice { display: flex; flex-direction: column; flex: 1; min-height: 0; width: min(100%, 1460px); margin-inline: auto; padding: 10px clamp(12px, 2.2vw, 32px) 18px; }
-.gre-practice-meta { flex: none; display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
-.gre-practice-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gre-practice-meta { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; justify-content: space-between; margin-bottom: 12px; }
+.gre-practice-heading, .gre-practice-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; min-width: 0; }
 .gre-practice-meta h1 { font-size: 1.25rem; }
 .gre-type-badge { padding: 3px 9px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--accent-wash); color: var(--accent); font-size: .78rem; font-weight: 600; white-space: nowrap; }
+.gre-group-badge { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--field); color: var(--muted); font-size: .78rem; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gre-star-button { min-height: 32px; padding: 0 10px; font-size: .8rem; }
+.gre-star-button[aria-pressed='true'] { border-color: #f59e0b; background: #fef3c7; color: #92400e; }
+@media (prefers-color-scheme: dark) {
+  .gre-star-button[aria-pressed='true'] { border-color: #b45309; background: #451a03; color: #fcd34d; }
+}
+.gre-timer { color: var(--muted); font: .82rem var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#gre-sheet-open { min-height: 32px; padding: 0 10px; font-size: .8rem; }
 .gre-practice-progress { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .gre-practice-progress progress { width: 96px; }
 .gre-practice-layout { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / minmax(0, 1.35fr) minmax(320px, 1fr); gap: 14px; }
@@ -107,7 +140,19 @@
 .gre-wrong-mark { color: var(--wrong); }
 .gre-choices .gre-correct, .gre-choices .gre-wrong-mark { margin-left: auto; flex-shrink: 0; font-size: .8rem; font-weight: 600; line-height: 1.5; }
 .gre-feedback { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 16px; }
-.gre-feedback strong { display: block; margin-bottom: 8px; }
+.gre-feedback-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.gre-feedback-time { color: var(--muted); font: .8rem var(--mono); }
+.gre-feedback strong { display: block; }
+.gre-sheet-dialog { width: min(540px, calc(100% - 28px)); }
+.gre-sheet-summary { margin: 10px 0 14px; }
+.gre-sheet-grid, .gre-completion-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
+.gre-completion-grid { margin: 18px auto 22px; max-width: 520px; }
+.gre-sheet-cell { min-height: 38px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.gre-sheet-cell:hover { border-color: var(--control-line); background: var(--field); }
+.gre-sheet-cell.is-current { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
+.gre-sheet-cell.is-correct { background: var(--right-wash); border-color: var(--right-line); color: var(--right); }
+.gre-sheet-cell.is-wrong { background: var(--wrong-wash); border-color: var(--wrong-line); color: var(--wrong); }
+.gre-sheet-actions { justify-content: space-between; }
 .gre-answer-bar { flex: none; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 11px 11px; }
 .gre-answer-bar .gre-field-error { margin: 0 0 10px; }
 .gre-answer-bar .gre-actions { justify-content: space-between; }
@@ -147,6 +192,9 @@
   .gre-editor-block { padding-block: 8px; }
   .gre-editor-block h2 { margin-bottom: 6px; }
   .gre-practice-progress progress { width: 64px; }
+  .gre-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gre-start-fields { grid-template-columns: minmax(0, 1fr); }
+  .gre-question-table { display: block; overflow-x: auto; }
 }
 @media (max-width: 440px) {
   .gre-bank-row { align-items: start; flex-direction: column; }

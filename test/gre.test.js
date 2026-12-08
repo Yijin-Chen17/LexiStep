@@ -6,6 +6,7 @@ import { readBundle, writeBundle } from '../client/src/gre/bundle.ts';
 import { draftQuestionIssues, makeQuestion, publishDraft } from '../client/src/gre/editor/draft.ts';
 import { parseAnswerTable, suggestQuestionBoxes } from '../client/src/gre/importer/extract.ts';
 import { sampleBank } from '../client/src/gre/sample.ts';
+import { mergeAttempts, normalizeSession } from '../client/src/gre/storage.ts';
 import { makeZip, readZip } from '../client/src/gre/zip.ts';
 import { createStaticHandler } from '../server/static.js';
 
@@ -147,4 +148,32 @@ test('static serving preserves the home and CSV without exposing backend source'
     assert.equal((await request(route)).status, 404);
   }
   assert.equal((await request('/', serverOnly)).status, 404);
+});
+
+test('normalizes legacy GRE sessions and merges synced attempts while preserving stars', () => {
+  const legacy = normalizeSession({
+    id: 's1',
+    queue: ['q1', 'q2'],
+    index: 1,
+    selection: ['option-0'],
+    results: [true],
+    records: [{ questionId: 'q1', submitted: ['option-1'], correct: true }],
+    feedback: null,
+  });
+  assert.equal(legacy.answers?.q1?.correct, true);
+  assert.deepEqual(legacy.selections?.q2, ['option-0']);
+
+  const merged = mergeAttempts(
+    [{ questionId: 'q1', tries: 1, wrong: 1, lastCorrect: false, lastSelection: ['a'], lastAt: '2026-12-07T10:00:00Z', starred: true }],
+    [
+      { questionId: 'q1', tries: 2, wrong: 1, lastCorrect: true, lastSelection: ['b'], lastAt: '2026-12-08T10:00:00Z', lastDurationMs: 12000 },
+      { questionId: 'q2', tries: 0, wrong: 0, lastCorrect: true, lastSelection: [], lastAt: '2026-12-08T11:00:00Z', starred: true },
+    ],
+  );
+  assert.equal(merged.length, 2);
+  const q1 = merged.find((item) => item.questionId === 'q1');
+  assert.equal(q1?.tries, 2);
+  assert.equal(q1?.lastCorrect, true);
+  assert.equal(q1?.starred, true);
+  assert.equal(q1?.lastDurationMs, 12000);
 });

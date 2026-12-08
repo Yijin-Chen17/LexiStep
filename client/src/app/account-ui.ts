@@ -43,6 +43,7 @@ interface AccountResponses {
 interface AccountUiOptions {
   initial: AccountSession;
   canMigrate: () => boolean;
+  canMigrateAsync?: () => Promise<boolean>;
   migrate: () => Promise<boolean>;
   flushProgress: () => Promise<boolean>;
   importVocabulary: (name: string, csv: string) => Promise<void>;
@@ -83,7 +84,7 @@ const newPassword = `<label>密码<input name="password" type="password" autocom
   <div id="password-strength" class="password-strength" role="status" aria-live="polite" hidden><div aria-hidden="true"><i></i><i></i><i></i></div><p></p></div>
   <label>确认密码<input name="confirmPassword" type="password" autocomplete="new-password" required></label><p id="password-match" class="field-feedback" role="status" aria-live="polite"></p>`;
 
-export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, importVocabulary, navigate }: AccountUiOptions) {
+export function setupAccountUi({ initial, canMigrate, canMigrateAsync, migrate, flushProgress, importVocabulary, navigate }: AccountUiOptions) {
   const dialog = element<HTMLDialogElement>(document, '#account-dialog');
   const button = element<HTMLButtonElement>(document, '#account-button');
   const title = element(document, '#account-title');
@@ -184,8 +185,14 @@ export function setupAccountUi({ initial, canMigrate, migrate, flushProgress, im
         <button type="submit" class="primary-button">保存昵称</button></form>
         ${emailVerification && !user.email ? `<form class="account-form account-card" data-account-form="email"><h3>绑定邮箱</h3>${emailFields}<button type="submit" class="primary-button">绑定邮箱</button></form>` : ''}
         <div class="account-links"><button type="button" class="outline-button" data-account-action="password">修改密码</button>
-          ${canMigrate() ? '<button type="button" class="outline-button" data-account-action="migrate">导入此浏览器的游客进度</button>' : ''}
+          <button type="button" class="outline-button" data-account-action="migrate" ${canMigrate() ? '' : 'hidden'}>导入此浏览器的游客进度</button>
           <button type="button" class="text-button" data-account-action="logout">退出登录</button></div>`;
+      if (!canMigrate() && canMigrateAsync) {
+        const migrateButton = element<HTMLButtonElement>(content, '[data-account-action="migrate"]');
+        void canMigrateAsync().then((available) => {
+          if (screen === 'profile' && migrateButton.isConnected) migrateButton.hidden = !available;
+        }).catch(() => {});
+      }
       element(content, '#account-identity').textContent = user.email ? `${user.username} · ${user.email}` : user.username;
       element<HTMLInputElement>(content, '[name="nickname"]').value = user.nickname;
       element<HTMLInputElement>(content, '[name="usernameDisplay"]').value = user.username;

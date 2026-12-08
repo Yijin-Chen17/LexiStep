@@ -1,4 +1,7 @@
 import { COMPARISON_LABELS, gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
+import { formatDuration } from '../page.ts';
+import { normalizeSession } from '../storage.ts';
+import { pushGreProgress } from '../sync.ts';
 
 import type { BankContent, GreBank, SourceLocation } from '../../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../../shared/validation.ts';
@@ -32,50 +35,159 @@ function selectionHint(question: GreBank['questions'][number]) {
   return min === max ? `选 ${min} 项` : `选 ${min}–${max} 项`;
 }
 
-export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, navigate }: GreScreenContext & { bank: GreBank; mode: GreMode }) {
+function shuffleIds(ids: string[]) {
+  const copy = [...ids];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, params, navigate, accountId }: GreScreenContext & { bank: GreBank; mode: GreMode; params?: URLSearchParams }) {
   const questions = new Map(bank.questions.map((question) => [question.id, question]));
   const materials = new Map(bank.materials.map((material) => [material.id, material]));
   const dayAttempts = await store.attempts(bank.bank_id);
   if (signal.aborted) return;
+  const starredIds = new Set(dayAttempts.filter((item) => item.starred).map((item) => item.questionId));
   const existing = await store.session(bank.bank_id);
   if (signal.aborted) return;
+
   let session: GreSession;
   if (mode === 'resume') {
     if (!existing) return navigate(`gre/bank/${bank.bank_id}`);
-    session = existing;
+    session = normalizeSession(existing);
   } else {
-    const wrong = new Set(dayAttempts.filter((item) => !item.lastCorrect).map((item) => item.questionId));
-    const queue = bank.questions.filter((question) => mode === 'all' || mode === question.section ||
-      mode === question.type || (mode === 'wrong' && wrong.has(question.id))).map((question) => question.id);
+    const wrong = new Set(dayAttempts.filter((item) => item.tries > 0 && !item.lastCorrect).map((item) => item.questionId));
+    const groupFilter = params?.get('group');
+    let queue = bank.questions.filter((question) => {
+      if (groupFilter && groupFilter !== 'all' && question.group !== groupFilter) return false;
+      return mode === 'all' || mode === question.section || mode === question.type ||
+        (mode === 'wrong' && wrong.has(question.id)) || (mode === 'starred' && starredIds.has(question.id));
+    }).map((question) => question.id);
     if (!queue.length) return navigate(`gre/bank/${bank.bank_id}`);
+    if (params?.get('shuffle') === '1') queue = shuffleIds(queue);
+    const startId = params?.get('start');
+    const startIndex = startId ? Math.max(0, queue.indexOf(startId)) : 0;
     const random = crypto.getRandomValues(new Uint8Array(16));
-    const next: GreSession = { id: Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join(''), queue, index: 0, selection: [], results: [], records: [], feedback: null };
-    await store.newSession(bank.bank_id, next, existing);
+    const next: GreSession = {
+      id: Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      queue,
+      index: startIndex,
+      selection: [],
+      results: [],
+      records: [],
+      answers: {},
+      selections: {},
+      elapsedMs: 0,
+      completed: false,
+      feedback: null,
+    };
+    session = await store.newSession(bank.bank_id, next, existing);
     if (signal.aborted) return;
-    session = next;
+    void pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
     history.replaceState(null, '', `#gre/practice/${bank.bank_id}/resume`);
   }
+
   let urls = new Map<string, string>();
   let busy = false;
-  let reviewIndex: number | null = null;
+  let sessionElapsedMs = session.elapsedMs ?? 0;
+  const questionTimers = new Map<string, number>();
+  let lastTick = Date.now();
+  let timerPaused = false;
+
+  function currentQuestionId() {
+    return session.queue[session.index] ?? '';
+  }
+
+  function tickClock() {
+    const now = Date.now();
+    const delta = Math.max(0, Math.min(5000, now - lastTick));
+    lastTick = now;
+    if (document.hidden || timerPaused || session.completed) return;
+    const qid = currentQuestionId();
+    if (!qid || session.answers?.[qid]) return;
+    sessionElapsedMs += delta;
+    questionTimers.set(qid, (questionTimers.get(qid) ?? 0) + delta);
+  }
+
+  function updateTimerDisplay() {
+    const timer = view.querySelector<HTMLElement>('.gre-timer');
+    if (!timer) return;
+    const qid = currentQuestionId();
+    const qElapsed = session.answers?.[qid]?.durationMs ?? questionTimers.get(qid) ?? 0;
+    timer.textContent = `本题 ${formatDuration(qElapsed)} · 总 ${formatDuration(sessionElapsedMs)}`;
+  }
+
+  const timerId = window.setInterval(() => {
+    tickClock();
+    updateTimerDisplay();
+  }, 1000);
+
   function clearImages() {
     for (const url of urls.values()) URL.revokeObjectURL(url);
     urls = new Map();
   }
-  signal.addEventListener('abort', clearImages, { once: true });
+  signal.addEventListener('abort', () => {
+    window.clearInterval(timerId);
+    clearImages();
+  }, { once: true });
+
+  function syncProgressRemote() {
+    void pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
+  }
 
   async function render() {
     clearImages();
     if (signal.aborted) return;
-    const index = reviewIndex ?? session.index;
-    const question = questions.get(session.queue[index]);
+    session = normalizeSession(session);
+    const answers = session.answers ?? {};
+    const index = session.index;
+    const question = session.completed ? undefined : questions.get(session.queue[index]);
+
     if (!question) {
-      const correct = session.results.filter(Boolean).length;
-      view.innerHTML = `<section class="gre-practice gre-completion"><h1>本轮练习完成</h1><p>答对 ${correct} / ${session.results.length} 题</p><div class="gre-actions"><a class="primary-button" href="#gre/bank/${bank.bank_id}">返回题库</a>${session.records?.length ? '<button class="outline-button" id="gre-previous" type="button">回看已答题</button>' : ''}</div></section>`;
-      view.querySelector('#gre-previous')?.addEventListener('click', () => { reviewIndex = session.index - 1; void render(); });
+      timerPaused = true;
+      const answeredList = session.queue.map((id) => answers[id]).filter(Boolean);
+      const correctCount = answeredList.filter((item) => item.correct).length;
+      const wrongCount = answeredList.filter((item) => !item.correct).length;
+      view.innerHTML = `<section class="gre-practice gre-completion">
+        <h1>本轮练习完成</h1>
+        <p>答对 ${correctCount} / ${answeredList.length} 题（共 ${session.queue.length} 题） · 总用时 ${formatDuration(sessionElapsedMs)}</p>
+        <div class="gre-completion-grid" aria-label="本轮题目回顾"></div>
+        <div class="gre-actions">
+          <a class="primary-button" href="#gre/bank/${bank.bank_id}">返回题库</a>
+          ${wrongCount ? `<a class="outline-button" href="#gre/practice/${bank.bank_id}/wrong">重练错题 (${wrongCount})</a>` : ''}
+          ${session.queue.length ? '<button class="outline-button" id="gre-review-first" type="button">回看题目</button>' : ''}
+        </div>
+      </section>`;
+      const grid = element(view, '.gre-completion-grid');
+      session.queue.forEach((qid, idx) => {
+        const item = questions.get(qid);
+        const record = answers[qid];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gre-sheet-cell ${record ? (record.correct ? 'is-correct' : 'is-wrong') : ''}`;
+        btn.textContent = item ? `${item.number}${starredIds.has(qid) ? ' ★' : ''}` : String(idx + 1);
+        btn.title = `查看第 ${item?.number ?? idx + 1} 题`;
+        btn.addEventListener('click', async () => {
+          session = await store.jumpTo(bank.bank_id, session, idx, sessionElapsedMs);
+          syncProgressRemote();
+          await render();
+        });
+        grid.append(btn);
+      });
+      view.querySelector('#gre-review-first')?.addEventListener('click', async () => {
+        session = await store.jumpTo(bank.bank_id, session, 0, sessionElapsedMs);
+        syncProgressRemote();
+        await render();
+      });
       return;
     }
-    const feedback = reviewIndex === null ? session.feedback : session.records?.[index];
+
+    const feedback = answers[question.id] ?? null;
+    timerPaused = !!feedback;
+    lastTick = Date.now();
+
     const shared = question.material_ids.map((id) => {
       const material = materials.get(id);
       if (!material) throw new Error('题目引用的共享材料缺失。');
@@ -89,10 +201,24 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       if (!blob) throw new Error('题图缺失，请重新导入题包。');
       urls.set(id, URL.createObjectURL(blob));
     }
+
+    const answeredCount = Object.keys(answers).length;
+    const isStarred = starredIds.has(question.id);
+    const activeSelection = feedback?.submitted ?? session.selections?.[question.id] ?? session.selection;
+
     view.innerHTML = `<section class="gre-practice" aria-labelledby="gre-question-title">
       <header class="gre-practice-meta">
-        <div class="gre-practice-heading"><h1 id="gre-question-title"></h1><span class="gre-type-badge">${QUESTION_TYPES[question.type]}</span></div>
-        <div class="gre-practice-progress"><span>${index + 1} / ${session.queue.length}</span><progress max="${session.queue.length}" value="${index + 1}"></progress></div>
+        <div class="gre-practice-heading">
+          <h1 id="gre-question-title"></h1>
+          <span class="gre-type-badge">${QUESTION_TYPES[question.type]}</span>
+          <span class="gre-group-badge" id="gre-question-group"></span>
+          <button type="button" class="outline-button gre-star-button" id="gre-star" aria-pressed="${isStarred}">${isStarred ? '★ 已收藏' : '☆ 收藏'}</button>
+        </div>
+        <div class="gre-practice-tools">
+          <span class="gre-timer" title="本题用时 / 本轮总用时"></span>
+          <button type="button" class="outline-button" id="gre-sheet-open">答题卡 (${answeredCount}/${session.queue.length})</button>
+          <div class="gre-practice-progress"><span>${index + 1} / ${session.queue.length}</span><progress max="${session.queue.length}" value="${index + 1}"></progress></div>
+        </div>
       </header>
       <div class="gre-practice-layout">
         <section class="gre-question-pane" aria-label="题目与材料">
@@ -105,21 +231,39 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         <form class="gre-answer-form gre-answer-pane">
           <div class="gre-answer-scroll">
             <fieldset><legend class="gre-answer-legend">${QUESTION_TYPES[question.type]} · ${selectionHint(question)}</legend><div class="gre-choices"></div></fieldset>
-            ${feedback ? '<section class="gre-feedback" aria-live="polite"><strong></strong><div class="gre-explanation"></div></section>' : ''}
+            ${feedback ? '<section class="gre-feedback" aria-live="polite"><div class="gre-feedback-head"><strong></strong><span class="gre-feedback-time"></span></div><div class="gre-explanation"></div></section>' : ''}
           </div>
           <div class="gre-answer-bar">
             <p class="gre-field-error" role="alert"></p>
             <div class="gre-actions">
-              ${index > 0 && session.records?.[index - 1] ? '<button type="button" class="outline-button" id="gre-previous">上一题</button>' : (!feedback ? '<span class="gre-shortcut-hint">按 1–9 快选</span>' : '<span></span>')}
-              ${feedback ? `<button type="button" class="primary-button" id="gre-next">${reviewIndex === null ? '下一题' : '返回当前题'}</button>` : '<button type="submit" class="primary-button">提交答案</button>'}
+              <div class="gre-actions">
+                ${index > 0 ? '<button type="button" class="outline-button" id="gre-previous">上一题</button>' : ''}
+                ${!feedback ? '<span class="gre-shortcut-hint">按 1–9 快选</span>' : ''}
+              </div>
+              <div class="gre-actions">
+                ${!feedback && index < session.queue.length - 1 ? '<button type="button" class="text-button" id="gre-skip">跳过</button>' : ''}
+                ${feedback ? `<button type="button" class="primary-button" id="gre-next">${index < session.queue.length - 1 ? '下一题' : '完成本轮'}</button>` : '<button type="submit" class="primary-button">提交答案</button>'}
+              </div>
             </div>
           </div>
         </form>
       </div>
       <dialog class="gre-lightbox" aria-label="图片放大查看"><div class="gre-lightbox-head"><button type="button" class="outline-button gre-lightbox-close">关闭</button></div><img alt="原 PDF 题目或材料裁切图放大视图"></dialog>
+      <dialog class="gre-sheet-dialog" aria-labelledby="gre-sheet-title">
+        <div class="dialog-heading"><h2 id="gre-sheet-title">答题卡</h2><button type="button" class="outline-button" id="gre-sheet-close">关闭</button></div>
+        <p class="gre-sheet-summary" id="gre-sheet-summary"></p>
+        <div class="gre-sheet-grid" id="gre-sheet-grid"></div>
+        <div class="dialog-actions gre-sheet-actions">
+          <button type="button" class="outline-button" id="gre-finish-session">结束本轮并查看报告</button>
+        </div>
+      </dialog>
     </section>`;
+
     const title = element(view, '#gre-question-title');
     title.textContent = `第 ${question.number} 题`;
+    element(view, '#gre-question-group').textContent = question.group;
+    updateTimerDisplay();
+
     for (const material of shared) {
       const block = document.createElement('section');
       block.className = 'gre-material-block';
@@ -130,22 +274,24 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       element(view, '.gre-stimulus').append(block);
     }
     appendContent(element(view, '.gre-prompt'), question.prompt, urls);
+
     const form = element<HTMLFormElement>(view, '.gre-answer-form');
     const choices = element(form, '.gre-choices');
     const blankFields = new Map<string, { field: HTMLFieldSetElement; name: string }>();
-    if (question.type === 'text_completion') question.blanks.forEach((group, index) => {
+    if (question.type === 'text_completion') question.blanks.forEach((group, idx) => {
       const field = document.createElement('fieldset');
-      const title = document.createElement('legend');
-      title.textContent = `第 ${index + 1} 空`;
-      field.append(title);
+      const legend = document.createElement('legend');
+      legend.textContent = `第 ${idx + 1} 空`;
+      field.append(legend);
       choices.append(field);
-      for (const id of group) blankFields.set(id, { field, name: `blank-${index}` });
+      for (const id of group) blankFields.set(id, { field, name: `blank-${idx}` });
     });
+
     for (const option of question.options) {
       const label = document.createElement('label');
       const input = document.createElement('input');
       const blank = blankFields.get(option.id);
-      const checked = (feedback?.submitted ?? session.selection).includes(option.id);
+      const checked = activeSelection.includes(option.id);
       input.type = blank || question.selection.max === 1 ? 'radio' : 'checkbox';
       input.name = blank?.name ?? 'answer';
       input.value = option.id;
@@ -173,6 +319,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       }
       (blank?.field ?? choices).append(label);
     }
+
     const lightbox = element<HTMLDialogElement>(view, '.gre-lightbox');
     const lightboxImage = element<HTMLImageElement>(lightbox, 'img');
     element(lightbox, '.gre-lightbox-close').addEventListener('click', () => lightbox.close());
@@ -183,11 +330,13 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       lightboxImage.src = img.src;
       lightbox.showModal();
     });
+
     const original = element(view, '.gre-origin p');
     const docs = new Map(bank.documents.map((doc) => [doc.id, doc.filename]));
     const sources = (items: SourceLocation[]) => items.map((item) => `${docs.get(item.document_id)} 第 ${item.page} 页`).join('、');
     original.textContent = `${question.group} · ${sources(question.source) || '原创题'}${feedback && question.answer_evidence.source.length ? ` · 答案 ${sources(question.answer_evidence.source)}` : ''}`;
     if (feedback && question.answer_evidence.note) original.textContent += ` · ${question.answer_evidence.note}`;
+
     const selected = () => [...form.querySelectorAll<HTMLInputElement>('.gre-choices input:checked')].map((input) => input.value);
     const error = element(form, '.gre-field-error');
     async function act(operation: () => Promise<void>) {
@@ -198,16 +347,87 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         if (!signal.aborted) (view.querySelector<HTMLElement>('.gre-field-error') ?? error).textContent = errorMessage(cause);
       } finally { busy = false; }
     }
-    view.querySelector('#gre-previous')?.addEventListener('click', () => void act(async () => { reviewIndex = index - 1; await render(); }));
+
+    // Star toggle
+    const starBtn = element<HTMLButtonElement>(view, '#gre-star');
+    starBtn.addEventListener('click', () => void act(async () => {
+      const updated = await store.toggleStar(bank.bank_id, question.id);
+      if (updated.starred) starredIds.add(question.id);
+      else starredIds.delete(question.id);
+      starBtn.setAttribute('aria-pressed', String(!!updated.starred));
+      starBtn.textContent = updated.starred ? '★ 已收藏' : '☆ 收藏';
+      syncProgressRemote();
+    }));
+
+    // Answer sheet modal
+    const sheetDialog = element<HTMLDialogElement>(view, '.gre-sheet-dialog');
+    element(view, '#gre-sheet-open').addEventListener('click', () => {
+      const correctCount = Object.values(answers).filter((item) => item.correct).length;
+      const unansweredCount = session.queue.length - answeredCount;
+      element(sheetDialog, '#gre-sheet-summary').textContent = `已答 ${answeredCount} / ${session.queue.length} 题 · 答对 ${correctCount} 题 · 未答 ${unansweredCount} 题`;
+      const grid = element(sheetDialog, '#gre-sheet-grid');
+      grid.replaceChildren();
+      session.queue.forEach((qid, idx) => {
+        const item = questions.get(qid);
+        const record = answers[qid];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gre-sheet-cell${idx === index ? ' is-current' : ''}${record ? (record.correct ? ' is-correct' : ' is-wrong') : ''}`;
+        btn.textContent = item ? `${item.number}${starredIds.has(qid) ? ' ★' : ''}` : String(idx + 1);
+        btn.addEventListener('click', () => {
+          sheetDialog.close();
+          void act(async () => {
+            tickClock();
+            session = await store.jumpTo(bank.bank_id, session, idx, sessionElapsedMs);
+            syncProgressRemote();
+            await render();
+          });
+        });
+        grid.append(btn);
+      });
+      sheetDialog.showModal();
+    });
+    element(sheetDialog, '#gre-sheet-close').addEventListener('click', () => sheetDialog.close());
+    sheetDialog.addEventListener('click', (event) => { if (event.target === sheetDialog) sheetDialog.close(); });
+    element(sheetDialog, '#gre-finish-session').addEventListener('click', () => {
+      sheetDialog.close();
+      void act(async () => {
+        tickClock();
+        session = await store.finishSession(bank.bank_id, session, sessionElapsedMs);
+        syncProgressRemote();
+        await render();
+      });
+    });
+
+    view.querySelector('#gre-previous')?.addEventListener('click', () => void act(async () => {
+      tickClock();
+      session = await store.jumpTo(bank.bank_id, session, index - 1, sessionElapsedMs);
+      syncProgressRemote();
+      await render();
+    }));
+
+    view.querySelector('#gre-skip')?.addEventListener('click', () => void act(async () => {
+      tickClock();
+      session = await store.advance(bank.bank_id, session, sessionElapsedMs);
+      syncProgressRemote();
+      await render();
+    }));
+
     if (feedback) {
       const status = element(view, '.gre-feedback strong');
       status.textContent = feedback.correct ? '回答正确' : '回答有误';
       status.className = feedback.correct ? 'gre-correct' : 'gre-field-error';
+      if (feedback.durationMs) {
+        element(view, '.gre-feedback-time').textContent = `用时 ${formatDuration(feedback.durationMs)}`;
+      }
       if (question.explanation) appendContent(element(view, '.gre-explanation'), question.explanation, urls);
       const next = element(view, '#gre-next');
       next.addEventListener('click', () => void act(async () => {
-        if (reviewIndex !== null) reviewIndex = null;
-        else session = await store.advance(bank.bank_id, session);
+        tickClock();
+        session = index < session.queue.length - 1
+          ? await store.advance(bank.bank_id, session, sessionElapsedMs)
+          : await store.finishSession(bank.bank_id, session, sessionElapsedMs);
+        syncProgressRemote();
         await render();
       }));
       next.focus({ preventScroll: true });
@@ -220,14 +440,18 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         void act(async () => {
+          tickClock();
           const submitted = selected();
           const correct = gradeQuestion(question, submitted);
-          session = await store.submit(bank.bank_id, session, { questionId: question.id, submitted, correct });
+          const durationMs = Math.round(questionTimers.get(question.id) ?? 0);
+          session = await store.submit(bank.bank_id, session, { questionId: question.id, submitted, correct, durationMs }, sessionElapsedMs);
+          syncProgressRemote();
           await render();
         });
       });
     }
   }
+
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
         document.querySelector('dialog[open]') || (event.target instanceof Element && event.target.closest('textarea, select, [contenteditable]'))) return;
@@ -236,5 +460,6 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     const input = form.querySelectorAll<HTMLInputElement>('.gre-choices input')[Number(event.key) - 1];
     if (input && !input.disabled) { event.preventDefault(); input.click(); }
   }, { signal });
+
   await render();
 }

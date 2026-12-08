@@ -79,6 +79,20 @@ async function readJson(request, limit = 8192) {
   throw new ApiError(400, '请求内容无效。');
 }
 
+async function readBinary(request, limit) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) {
+      request.resume();
+      throw new ApiError(413, '题包文件太大。');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 function allowedOrigin(request, origin) {
   if (origin) return request.headers.origin === origin;
   try {
@@ -111,6 +125,24 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
   db.exec(`CREATE TABLE IF NOT EXISTS shared_books (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL
   )`);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS gre_banks (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      bank_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      bundle BLOB NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, bank_id)
+    );
+    CREATE TABLE IF NOT EXISTS gre_progress (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      bank_id TEXT NOT NULL,
+      session_json TEXT,
+      attempts_json TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, bank_id)
+    );
+  `);
   if (needsAdmin && !adminPassword && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     db.close();
     throw new Error('请先通过 scripts/init-admin.mjs 的标准输入初始化管理员。');
@@ -431,6 +463,76 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
         .run(serialized, user.id, revision);
       if (!changes) throw new ApiError(409, '其他窗口已更新进度，请刷新后继续。');
       json(response, 200, { revision: revision + 1 });
+    },
+    'GET /api/gre/sync': (request, response) => {
+      const user = currentUser(request);
+      if (!user) throw new ApiError(401, '请重新登录。');
+      const banks = db.prepare('SELECT bank_id, title, updated_at FROM gre_banks WHERE user_id = ? ORDER BY updated_at DESC').all(user.id);
+      const rows = db.prepare('SELECT bank_id, session_json, attempts_json, updated_at FROM gre_progress WHERE user_id = ?').all(user.id);
+      const progress = rows.map((row) => ({
+        bank_id: row.bank_id,
+        session: row.session_json ? JSON.parse(row.session_json) : null,
+        attempts: JSON.parse(row.attempts_json),
+        updated_at: row.updated_at,
+      }));
+      json(response, 200, { banks, progress });
+    },
+    'GET /api/gre/bank': (request, response) => {
+      const user = currentUser(request);
+      if (!user) throw new ApiError(401, '请重新登录。');
+      const bankId = new URL(request.url ?? '', 'http://localhost').searchParams.get('id') ?? '';
+      if (!/^[a-z\d][a-z\d_-]{0,95}$/i.test(bankId)) throw new ApiError(400, '题库编号无效。');
+      const row = db.prepare('SELECT bundle FROM gre_banks WHERE user_id = ? AND bank_id = ?').get(user.id, bankId);
+      if (!row) throw new ApiError(404, '云端没有该题库。');
+      response.writeHead(200, { 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' });
+      response.end(row.bundle);
+    },
+    'PUT /api/gre/bank': async (request, response) => {
+      const user = currentUser(request);
+      if (!user) throw new ApiError(401, '请重新登录。');
+      const params = new URL(request.url ?? '', 'http://localhost').searchParams;
+      const accountId = params.get('accountId');
+      if (accountId && accountId !== user.id) throw new ApiError(409, '当前账号已切换，请刷新页面。');
+      const bankId = params.get('id') ?? '';
+      if (!/^[a-z\d][a-z\d_-]{0,95}$/i.test(bankId)) throw new ApiError(400, '题库编号无效。');
+      const bytes = await readBinary(request, 65 * 1024 * 1024);
+      let bank;
+      try {
+        ({ bank } = await readBundle(new Blob([bytes])));
+      } catch {
+        throw new ApiError(400, '题包格式无效或图片损坏。');
+      }
+      if (bank.bank_id !== bankId) throw new ApiError(400, '题包编号不匹配。');
+      const updatedAt = now();
+      db.prepare(`INSERT INTO gre_banks (user_id, bank_id, title, bundle, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, bank_id) DO UPDATE SET title = excluded.title, bundle = excluded.bundle, updated_at = excluded.updated_at`)
+        .run(user.id, bank.bank_id, bank.title, bytes, updatedAt);
+      json(response, 200, { ok: true, updatedAt });
+    },
+    'POST /api/gre/delete-bank': async (request, response) => {
+      const { accountId, bankId } = await readJson(request);
+      const user = checkAccount(request, accountId);
+      if (typeof bankId !== 'string' || !/^[a-z\d][a-z\d_-]{0,95}$/i.test(bankId)) throw new ApiError(400, '题库编号无效。');
+      db.prepare('DELETE FROM gre_banks WHERE user_id = ? AND bank_id = ?').run(user.id, bankId);
+      db.prepare('DELETE FROM gre_progress WHERE user_id = ? AND bank_id = ?').run(user.id, bankId);
+      json(response, 200, { ok: true });
+    },
+    'PUT /api/gre/progress': async (request, response) => {
+      if (!currentUser(request)) throw new ApiError(401, '请重新登录。');
+      const { accountId, bankId, session, attempts } = await readJson(request, maxSnapshot);
+      const user = checkAccount(request, accountId);
+      if (typeof bankId !== 'string' || !/^[a-z\d][a-z\d_-]{0,95}$/i.test(bankId)) throw new ApiError(400, '题库编号无效。');
+      if (!Array.isArray(attempts) || attempts.length > 5000) throw new ApiError(400, '作答记录格式无效。');
+      if (session !== null && session !== undefined && (typeof session !== 'object' || Array.isArray(session) || !Array.isArray(session.queue))) {
+        throw new ApiError(400, '练习进度格式无效。');
+      }
+      const updatedAt = now();
+      const sessionJson = session ? JSON.stringify(session) : null;
+      const attemptsJson = JSON.stringify(attempts);
+      db.prepare(`INSERT INTO gre_progress (user_id, bank_id, session_json, attempts_json, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, bank_id) DO UPDATE SET session_json = excluded.session_json, attempts_json = excluded.attempts_json, updated_at = excluded.updated_at`)
+        .run(user.id, bankId, sessionJson, attemptsJson, updatedAt);
+      json(response, 200, { ok: true, updatedAt });
     },
   };
 

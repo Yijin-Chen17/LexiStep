@@ -1,5 +1,6 @@
 import { readBundle } from '../gre/bundle.ts';
 import { greStorage } from '../gre/storage.ts';
+import { pushGreBank } from '../gre/sync.ts';
 import { readVocabulary } from '../vocabulary/vocabulary.ts';
 import type { AccountUser } from './account-ui.ts';
 
@@ -39,7 +40,10 @@ export async function renderShared(content: HTMLElement, user: AccountUser | nul
             const { bank, assets } = await readBundle(new Blob([bytes]));
             const store = greStorage(user?.id); const existing = await store.bank(bank.bank_id);
             if (existing && JSON.stringify(existing) !== JSON.stringify(bank)) throw new Error('已存在同编号的不同题库，请先通过题包导入界面确认更新。');
-            if (!existing) await store.importBank(bank, assets);
+            if (!existing) {
+              await store.importBank(bank, assets);
+              void pushGreBank(user?.id, store, bank).catch(() => {});
+            }
             navigate('my-banks');
           }
           content.closest('dialog')?.close();

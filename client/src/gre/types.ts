@@ -5,6 +5,7 @@ export interface GreScreenContext {
   store: GreStorage;
   navigate: (route: string) => void;
   signal: AbortSignal;
+  accountId?: string;
 }
 
 export interface DraftDocument extends BankDocument {
@@ -52,6 +53,7 @@ export interface GreFeedback {
   questionId: string;
   submitted: string[];
   correct: boolean;
+  durationMs?: number;
 }
 
 export interface GreSession {
@@ -62,6 +64,11 @@ export interface GreSession {
   results: boolean[];
   records?: GreFeedback[];
   feedback: GreFeedback | null;
+  answers?: Record<string, GreFeedback>;
+  selections?: Record<string, string[]>;
+  elapsedMs?: number;
+  completed?: boolean;
+  updatedAt?: number;
 }
 
 export interface GreAttempt {
@@ -71,6 +78,8 @@ export interface GreAttempt {
   lastCorrect: boolean;
   lastSelection: string[];
   lastAt: string;
+  starred?: boolean;
+  lastDurationMs?: number;
 }
 
-export type GreMode = 'resume' | 'all' | 'wrong' | Subject | QuestionType;
+export type GreMode = 'resume' | 'all' | 'wrong' | 'starred' | Subject | QuestionType;

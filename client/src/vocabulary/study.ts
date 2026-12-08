@@ -115,7 +115,14 @@ export function settleDailyQuestion(snapshot: StudySnapshot, progress: Vocabular
   const id = round?.queue[index];
   if (kind === 'review' && !progress.memory?.some((record) => record.id === id && record.dueDay <= today)) return false;
   if (!round || id === undefined || !remaining || !settleQuestion(progress, kind, roundId, index, now)) return false;
-  snapshot.daily = { ...daily, [kind]: daily[kind] + 1 };
+  const nextDaily = { ...daily, [kind]: daily[kind] + 1 };
+  snapshot.daily = nextDaily;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(nextDaily.date)) {
+    const entries = Object.entries({ ...(snapshot.history ?? {}), [nextDaily.date]: { normal: nextDaily.normal, review: nextDaily.review } })
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-366);
+    snapshot.history = Object.fromEntries(entries);
+  }
   scheduleMemory(snapshot, progress, id, round.results[index], now);
   return true;
 }

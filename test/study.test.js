@@ -244,3 +244,26 @@ test('applies goal changes without losing answers, wrong words, or already used 
   assert.equal(dailyAllowance(snapshot, 'normal', beforeMidnight), 2);
   assert.deepEqual(parseSnapshot(JSON.stringify(snapshot)).daily, snapshot.daily);
 });
+
+test('records and validates daily study history across days', () => {
+  const snapshot = { ...createSnapshot(), plan: shanghaiPlan };
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'day1', false, 5, Math.floor(beforeMidnight / 86_400_000));
+  round.input = '上斜';
+  submit(round, true);
+  assert.equal(settleDailyQuestion(snapshot, progress, 'normal', round.id, 0, beforeMidnight), true);
+  assert.deepEqual(snapshot.history?.['2026-12-01'], { normal: 1, review: 0 });
+  const parsed = parseSnapshot(JSON.stringify({
+    ...snapshot,
+    history: {
+      ...snapshot.history,
+      bad_key: { normal: 3, review: 1 },
+      '2026-11-29': { normal: -1, review: 0 },
+      '2026-11-30': { normal: 2, review: 3 },
+    },
+  }));
+  assert.deepEqual(parsed.history, {
+    '2026-11-30': { normal: 2, review: 3 },
+    '2026-12-01': { normal: 1, review: 0 },
+  });
+});

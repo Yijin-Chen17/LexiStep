@@ -6,6 +6,8 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { createAccountApi } from '../server/accounts.js';
 import { createSnapshot } from '../shared/study-snapshot.ts';
+import { writeBundle } from '../client/src/gre/bundle.ts';
+import { sampleBank } from '../client/src/gre/sample.ts';
 
 const password = 'sample passphrase one';
 const replacement = 'sample passphrase two';
@@ -212,4 +214,62 @@ test('requires explicit admin initialization without generating plaintext creden
   assert.throws(() => createAccountApi({ database: ':memory:', requireAdmin: true }), /初始化管理员/);
   const api = createAccountApi({ database: ':memory:', requireAdmin: true, adminPassword: 'a' });
   api.close();
+});
+
+test('syncs private GRE banks and progress per account across endpoints', async (t) => {
+  const api = createAccountApi({ database: ':memory:' });
+  t.after(api.close);
+  const first = client(api);
+  const second = client(api);
+  const userA = (await first.call('POST', 'auth/register', { username: 'GreUserA', password })).data.user;
+  await second.call('POST', 'auth/register', { username: 'GreUserB', password });
+
+  const zipBytes = Buffer.from(await (await writeBundle(sampleBank, new Map())).arrayBuffer());
+  async function rawCall(userClient, method, path, bodyBytes, contentType = 'application/zip') {
+    const request = Readable.from(bodyBytes ? [bodyBytes] : []);
+    request.url = `/api/${path}`;
+    request.method = method;
+    request.headers = { host: '127.0.0.1:4173', origin: site, cookie: userClient.cookie, 'content-type': contentType };
+    request.socket = { remoteAddress: '127.0.0.1' };
+    const headers = {};
+    const response = {
+      setHeader(name, value) { headers[name.toLowerCase()] = value; },
+      writeHead(status, h) { this.status = status; if (h) Object.assign(headers, h); },
+      end(bytes) { this.body = bytes; },
+    };
+    await api.handle(request, response, `/api/${path.split('?')[0]}`);
+    return { status: response.status, body: response.body, headers };
+  }
+
+  const upload = await rawCall(first, 'PUT', `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`, zipBytes);
+  assert.equal(upload.status, 200);
+  const badUpload = await rawCall(first, 'PUT', `gre/bank?id=wrong-id&accountId=${userA.id}`, zipBytes);
+  assert.equal(badUpload.status, 400);
+
+  const progressPut = await first.call('PUT', 'gre/progress', {
+    accountId: userA.id,
+    bankId: sampleBank.bank_id,
+    session: { id: 's1', queue: ['reading-1'], index: 0, selection: [], results: [true], feedback: null },
+    attempts: [{ questionId: 'reading-1', tries: 1, wrong: 0, lastCorrect: true, lastSelection: ['option-1'], lastAt: '2026-12-08T00:00:00Z', starred: true }],
+  });
+  assert.equal(progressPut.status, 200);
+
+  const syncA = await first.call('GET', 'gre/sync');
+  assert.equal(syncA.status, 200);
+  assert.equal(syncA.data.banks.length, 1);
+  assert.equal(syncA.data.banks[0].bank_id, sampleBank.bank_id);
+  assert.equal(syncA.data.progress.length, 1);
+  assert.equal(syncA.data.progress[0].attempts[0].starred, true);
+
+  const downloadA = await rawCall(first, 'GET', `gre/bank?id=${sampleBank.bank_id}`);
+  assert.equal(downloadA.status, 200);
+  assert.deepEqual(Buffer.from(downloadA.body), zipBytes);
+
+  const syncB = await second.call('GET', 'gre/sync');
+  assert.deepEqual(syncB.data, { banks: [], progress: [] });
+  assert.equal((await rawCall(second, 'GET', `gre/bank?id=${sampleBank.bank_id}`)).status, 404);
+
+  const deleted = await first.call('POST', 'gre/delete-bank', { accountId: userA.id, bankId: sampleBank.bank_id });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual((await first.call('GET', 'gre/sync')).data, { banks: [], progress: [] });
 });

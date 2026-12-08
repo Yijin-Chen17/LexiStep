@@ -1,0 +1,14 @@
+{
+  "name": "lexistep-gre-answer-grading-demo",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "evaluate": "node demo.mjs"
+  },
+  "dependencies": {
+    "@node-rs/jieba": "2.0.4"
+  }
+}

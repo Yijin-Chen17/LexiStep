@@ -17,6 +17,8 @@ export interface DailyStudy {
   review: number;
 }
 
+export type StudyHistory = Record<string, { normal: number; review: number }>;
+
 export interface ImportedVocabulary {
   name: string;
   csv: string;
@@ -32,6 +34,7 @@ export interface StudySnapshot {
   practiceKind: PracticeKind;
   plan: StudyPlan | null;
   daily: DailyStudy | null;
+  history?: StudyHistory;
   quiz?: unknown;
 }
 
@@ -80,6 +83,17 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
   const daily = plan && isRecord(day) && typeof day.date === 'string' && day.date.length <= 24 &&
     isSafeInteger(day.normal) && day.normal >= 0 && isSafeInteger(day.review) && day.review >= 0
     ? { date: day.date, normal: day.normal, review: day.review } : null;
+  const historyEntries = isRecord(snapshot.history)
+    ? Object.entries(snapshot.history)
+      .filter((entry): entry is [string, { normal: number; review: number }] =>
+        /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]) &&
+        isSafeInteger(entry[1].normal) && entry[1].normal >= 0 &&
+        isSafeInteger(entry[1].review) && entry[1].review >= 0 &&
+        (entry[1].normal > 0 || entry[1].review > 0))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-366)
+    : [];
+  const history = historyEntries.length ? Object.fromEntries(historyEntries) : undefined;
   return {
     version: 1,
     learningVersion: 2,
@@ -89,6 +103,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     decks,
     plan: snapshot.learningVersion !== 2 && plan?.repetitions === 3 ? { ...plan, repetitions: 2 } : plan,
     daily,
+    ...(history ? { history } : {}),
     ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };
 }
