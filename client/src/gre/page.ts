@@ -130,7 +130,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       const title = document.createElement('h3');
       const note = document.createElement('p');
       title.textContent = draft.title;
-      note.textContent = `${draft.questions.length} 道草稿题 · ${draft.questions.filter((question) => question.verified).length} 道已核对`;
+      note.textContent = `${draft.questions.length} 道草稿题 · ${draft.questions.filter((question) => question.verified).length} 道已核对${draft.target === 'shared' ? ' · 公共资料草稿' : ''}`;
       body.append(title, note);
       const actions = document.createElement('div');
       actions.className = 'gre-actions';
@@ -197,6 +197,36 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   });
 }
 
+export async function createPdfDraft({ store, file, answerFile, title, autoScan, target = 'private', signal }: {
+  store: GreStorage;
+  file: File;
+  answerFile?: File | null;
+  title?: string;
+  autoScan: boolean;
+  target?: 'private' | 'shared';
+  signal?: AbortSignal;
+}) {
+  const documents: DraftDocument[] = [];
+  const blobs = new Map<string, Blob>();
+  for (const [input, role] of [[file, 'questions'], [answerFile ?? null, 'answers']] as const) {
+    if (!(input instanceof File) || (!input.size && role === 'answers')) continue;
+    const { document, digest, close } = await openPdf(input, { fingerprint: true, signal });
+    try {
+      const id = `pdf-${digest}`;
+      if (blobs.has(id)) continue;
+      documents.push({ id, filename: input.name.replace(/[\\/\p{C}]/gu, '').slice(0, 260) || '试题.pdf', sha256: digest,
+        page_count: document.numPages, role });
+      blobs.set(id, input);
+    } finally { close(); }
+  }
+  signal?.throwIfAborted();
+  const id = `gre-${randomGreId()}`;
+  const resolvedTitle = (title ?? '').trim() || documents[0].filename.replace(/\.pdf$/i, '').slice(0, 200) || 'GRE 题库';
+  const draft = { id, title: resolvedTitle, documents, materials: [], questions: [], autoScan: autoScan && !blobs.has(documents[1]?.id ?? ''), target };
+  await store.createDraft(draft, blobs);
+  return draft;
+}
+
 function importForm(view: HTMLElement, { store, navigate, signal, accountId }: GreScreenContext, pdf: boolean) {
   view.innerHTML = `<section class="gre-page gre-form-page">
     <header class="page-intro"><div><h1>${pdf ? '导入 PDF' : '导入 GRE 题包'}</h1><p class="page-subtitle">${pdf ? '可以直接打开包含试题、答案和解析的整本 PDF。' : '选择包含 bank.json 和题面图片的 ZIP。'}</p></div><a class="outline-button" href="#gre">返回题库</a></header>
@@ -237,26 +267,17 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
       status.textContent = pdf ? '正在打开 PDF…' : '正在校验题包…';
       status.classList.remove('gre-field-error');
       if (pdf) {
-        const documents: DraftDocument[] = [];
-        const blobs = new Map<string, Blob>();
-        const answerFile = fields.get('answerFile');
-        for (const [input, role] of [[file, 'questions'], [answerFile, 'answers']] as const) {
-          if (!(input instanceof File) || (!input.size && role === 'answers')) continue;
-          const { document, digest, close } = await openPdf(input, { fingerprint: true, signal });
-          try {
-            const id = `pdf-${digest}`;
-            if (blobs.has(id)) continue;
-            documents.push({ id, filename: input.name.replace(/[\\/\p{C}]/gu, '').slice(0, 260) || '试题.pdf', sha256: digest,
-              page_count: document.numPages, role });
-            blobs.set(id, input);
-          } finally { close(); }
-        }
-        signal.throwIfAborted();
+        const answerInput = fields.get('answerFile');
+        const created = await createPdfDraft({
+          store,
+          file,
+          answerFile: answerInput instanceof File ? answerInput : null,
+          title: String(fields.get('title') ?? ''),
+          autoScan: fields.has('autoScan'),
+          signal,
+        });
         if (revision !== submittedRevision) return;
-        const id = `gre-${randomGreId()}`;
-        const title = String(fields.get('title') ?? '').trim() || documents[0].filename.replace(/\.pdf$/i, '').slice(0, 200) || 'GRE 题库';
-        await store.createDraft({ id, title, documents, materials: [], questions: [], autoScan: fields.has('autoScan') }, blobs);
-        if (!signal.aborted) navigate(`gre/draft/${id}`);
+        if (!signal.aborted) navigate(`gre/draft/${created.id}`);
         return;
       }
       const { bank, assets } = await readBundle(file);

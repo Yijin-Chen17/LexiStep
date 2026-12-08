@@ -47,6 +47,7 @@ export interface GreDraft {
   materials: DraftMaterial[];
   questions: DraftQuestion[];
   autoScan?: boolean;
+  target?: 'private' | 'shared';
 }
 
 export interface GreFeedback {

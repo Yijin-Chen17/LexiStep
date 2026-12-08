@@ -45,9 +45,19 @@ export function downloadZip(blob: Blob, id: string) {
   setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
+function encodeBlobBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error('题包编码失败。'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function mountEditor(view: HTMLElement, { store, draft, navigate, signal, accountId }: GreScreenContext & { draft: GreDraft }) {
+  const isShared = draft.target === 'shared';
   view.innerHTML = `<section class="gre-page gre-editor">
-    <div class="page-intro"><div><h1>校对 PDF 题目</h1><p class="page-subtitle" id="gre-draft-title"></p></div><a class="outline-button" href="#gre">返回题库</a></div>
+    <div class="page-intro"><div><h1>校对 PDF 题目</h1><p class="page-subtitle" id="gre-draft-title"></p></div><a class="outline-button" href="#${isShared ? 'admin-books' : 'gre'}">${isShared ? '返回公共资料管理' : '返回题库'}</a></div>
     <div class="gre-editor-layout">
       <section class="gre-pdf-pane" aria-label="PDF 原页">
         <div class="gre-pager">
@@ -96,7 +106,8 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
         <section class="gre-editor-block"><h2>发布题库</h2>
           <label class="gre-check"><input id="gre-ready-only" type="checkbox">仅发布已核对的题</label>
           <div class="gre-actions"><button class="outline-button" id="gre-export" type="button">导出 ZIP</button>
-          <button class="primary-button" id="gre-publish" type="button">加入或更新题库</button></div>
+          <button class="${isShared ? 'outline-button' : 'primary-button'}" id="gre-publish" type="button">${isShared ? '加入私人题库' : '加入或更新题库'}</button>
+          ${isShared ? '<button class="primary-button" id="gre-publish-shared" type="button">发布到公共资料库</button>' : ''}</div>
           <p id="gre-editor-status" class="gre-help" role="status"></p><ul id="gre-release-issues" class="gre-help" hidden></ul></section>
         </div>
         <div class="gre-review-bar" id="gre-review-bar" hidden>
@@ -746,7 +757,9 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
     renderItem();
     show(`配对 ${applied} 题。${issues.length ? issues.slice(0, 6).join(' ') + (issues.length > 6 ? ` 等 ${issues.length} 项。` : '') : '逐题标记答案依据并核对后发布。'}`, issues.length > 0, answerStatus);
   });
-  for (const [button, add] of [['#gre-export', false], ['#gre-publish', true]] as const) $(button).addEventListener('click', () => void perform(async (operationSignal) => {
+  const publishActions: [string, 'export' | 'private' | 'shared'][] = [['#gre-export', 'export'], ['#gre-publish', 'private']];
+  if (isShared) publishActions.push(['#gre-publish-shared', 'shared']);
+  for (const [button, mode] of publishActions) $(button).addEventListener('click', () => void perform(async (operationSignal) => {
     await saveQueue;
     if (latestSaveError) throw latestSaveError;
     const stable = structuredClone(draft);
@@ -761,7 +774,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       list.append(row);
     }
     list.hidden = !list.childElementCount;
-    if (add && list.childElementCount && $<HTMLInputElement>('#gre-ready-only').checked && !window.confirm(`将跳过 ${list.childElementCount} 道待核对的题。继续发布吗？`)) return;
+    if (mode !== 'export' && list.childElementCount && $<HTMLInputElement>('#gre-ready-only').checked && !window.confirm(`将跳过 ${list.childElementCount} 道待核对的题。继续发布吗？`)) return;
     show('正在裁切已核对的题，请稍候…');
     const result = await publishDraft(stable, async (region) => {
       const pdf = await docInstance(region.document_id);
@@ -769,7 +782,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       return cropPage(page, region.box, operationSignal);
     }, { readyOnly: $<HTMLInputElement>('#gre-ready-only').checked, signal: operationSignal });
     operationSignal.throwIfAborted();
-    if (add) {
+    if (mode === 'private') {
       const existing = await store.bank(result.bank.bank_id);
       operationSignal.throwIfAborted();
       const published = new Set(result.bank.questions.map((question) => question.id));
@@ -779,6 +792,23 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       await store.importBank(result.bank, result.assets, existing);
       void pushGreBank(accountId, store, result.bank).catch(() => {});
       if (!signal.aborted) navigate(`gre/bank/${result.bank.bank_id}`);
+    } else if (mode === 'shared') {
+      show('正在打包并发布到公共资料库…');
+      const zip = await writeBundle(result.bank, result.assets, result.report);
+      operationSignal.throwIfAborted();
+      if (zip.size > 64 * 1024 * 1024) throw new Error('生成的题包超过 64 MiB，请分拆章节后发布。');
+      const content = await encodeBlobBase64(zip);
+      operationSignal.throwIfAborted();
+      const response = await fetch('/api/admin/books', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'questions', name: result.bank.title, content }),
+        signal: operationSignal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(typeof payload?.error === 'string' ? payload.error : '发布到公共资料库失败。');
+      $<HTMLButtonElement>('#gre-cancel').hidden = true;
+      if (!signal.aborted) navigate('admin-books');
     } else {
       const zip = await writeBundle(result.bank, result.assets, result.report);
       operationSignal.throwIfAborted();
