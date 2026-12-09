@@ -1,11 +1,23 @@
 import type { BankDocument, QuestionType, SourceLocation, SourceRegion, Subject } from '../../../shared/gre-bank.ts';
 import type { GreStorage } from './storage.ts';
 
+export interface GreCheckinInfo {
+  answered: number;
+  goal: number;
+  eligible: boolean;
+  checkedIn: boolean;
+  canRefresh: boolean;
+  onSetGoal: (goal: number) => void;
+  onCheckin: () => void;
+}
+
 export interface GreScreenContext {
   store: GreStorage;
   navigate: (route: string) => void;
   signal: AbortSignal;
   accountId?: string;
+  onGreAttempt?: (info: { bankTitle: string; correct: boolean; durationMs: number }) => void;
+  getCheckinInfo?: () => GreCheckinInfo;
 }
 
 export interface DraftDocument extends BankDocument {

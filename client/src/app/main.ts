@@ -11,6 +11,7 @@ import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
 import { greRouteInfo, mountGre } from '../gre/page.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
+import { evaluateCheckin, recordGreDaily, showCheckinModal } from './checkin.ts';
 
 import type { AnswerMode, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { errorMessage, isRecord } from '../../../shared/validation.ts';
@@ -213,10 +214,11 @@ function studyStatsSummary(now = Date.now()) {
   const day = dailyProgress(snapshot, now);
   const history: Record<string, { normal: number; review: number }> = { ...(snapshot.history ?? {}) };
   if (day.normal > 0 || day.review > 0) history[day.date] = { normal: day.normal, review: day.review };
-  const activeDates = Object.entries(history)
-    .filter(([, count]) => count.normal > 0 || count.review > 0)
-    .map(([date]) => date);
-  const activeDaysSet = new Set(activeDates.map((date) => studyDay(date)));
+  const activeDates = new Set([
+    ...Object.entries(history).filter(([, count]) => count.normal > 0 || count.review > 0).map(([date]) => date),
+    ...Object.keys(snapshot.checkins ?? {}),
+  ]);
+  const activeDaysSet = new Set([...activeDates].map((date) => studyDay(date)));
   const todayNum = studyDay(day.date);
   let cursor = activeDaysSet.has(todayNum) ? todayNum : activeDaysSet.has(todayNum - 1) ? todayNum - 1 : -1;
   let streak = 0;
@@ -240,7 +242,32 @@ function studyStatsSummary(now = Date.now()) {
     const batchMastered = restored.learning?.items.filter((item) => item.stage === 'mastered').length ?? 0;
     totalMastered += Math.max(memoryCount, restored.offset + batchMastered);
   }
-  return { studyDays: activeDates.length, streak, totalMastered, recentDays };
+  return { studyDays: activeDates.size, streak, totalMastered, recentDays };
+}
+
+function currentCheckinState(now = Date.now()) {
+  const day = dailyProgress(snapshot, now);
+  const today = studyDay(day.date);
+  const due = snapshot.plan ? reviewLoad(snapshot.decks, today).due : 0;
+  const learned = [...quizTerms(day.date).values()];
+  return evaluateCheckin(snapshot, due, learned, now);
+}
+
+function userDisplayLabel() {
+  return account?.nickname || account?.username || '学习者';
+}
+
+function performCheckin() {
+  const state = currentCheckinState();
+  if (!state.eligible && !state.existing) return;
+  let record = state.existing;
+  if (!record || state.canRefresh) {
+    record = state.buildCheckin();
+    snapshot.checkins = { ...(snapshot.checkins ?? {}), [state.date]: record };
+    void persist();
+    if (currentPage === 'words') renderWords();
+  }
+  if (record) showCheckinModal(record, userDisplayLabel());
 }
 
 function prepareReviewHistory() {
@@ -335,7 +362,30 @@ function updatePage(focusAnswer = false) {
   if (gre) {
     const { signal } = greMount = new AbortController();
     view.innerHTML = '<p class="loading" role="status">正在打开 GRE 刷题…</p>';
-    void mountGre(view, route, { accountId: account?.id, navigate, signal }).catch((error) => {
+    void mountGre(view, route, {
+      accountId: account?.id,
+      navigate,
+      signal,
+      onGreAttempt(info) {
+        recordGreDaily(snapshot, info);
+        void persist();
+      },
+      getCheckinInfo() {
+        const state = currentCheckinState();
+        return {
+          answered: state.gre.answered,
+          goal: state.greGoal,
+          eligible: state.eligible,
+          checkedIn: !!state.existing,
+          canRefresh: state.canRefresh,
+          onSetGoal(goal) {
+            snapshot.greGoal = Math.max(1, Math.min(PLAN_LIMITS.greGoal, Math.round(goal) || PLAN_DEFAULTS.greGoal));
+            void persist();
+          },
+          onCheckin: performCheckin,
+        };
+      },
+    }).catch((error) => {
       if (signal.aborted) return;
       view.innerHTML = '<div class="loading" role="alert"><p></p><a class="outline-button" href="#gre">返回 GRE 题库</a></div>';
       element(view, 'p').textContent = errorMessage(error);
@@ -547,9 +597,26 @@ function renderWords() {
     : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, remainingWords)} 个新词`;
   const reviewCaption = !plan.reviews ? '已暂停每日复习'
     : !due ? '今天没有到期单词' : due > reviewLeft ? `${due} 个到期，今天还可复习 ${withinLimit} 个` : `${due} 个到期待复习`;
+  const checkin = evaluateCheckin(snapshot, due, [...learned.values()], now);
+  const remNew = Math.max(0, plan.newWords - day.normal);
+  const remRev = due > 0 ? Math.max(0, Math.min(due, plan.reviews - day.review)) : 0;
+  const checkinSubtitle = checkin.existing
+    ? `已获得 ${checkin.existing.badge} 证明（连续 ${checkin.existing.streak} 天）`
+    : checkin.eligible
+    ? '今日计划已达标，立即打卡生成学习完成证明！'
+    : `还差 ${[remNew && `${remNew} 个新词`, remRev && `${remRev} 个复习`].filter(Boolean).join(' · ') || '复习待清零'}（或刷满 ${checkin.greGoal} 道 GRE 题）即可打卡`;
   view.innerHTML = `<div class="hub-page">
     <header class="hub-heading page-intro"><div><h1>背单词</h1><p>今日学习</p></div>
       <a class="outline-button" href="#settings">${icon('settings')}学习设置</a></header>
+    <section class="checkin-banner${checkin.existing ? ' is-checked' : checkin.eligible ? ' is-ready' : ''}" aria-label="今日打卡">
+      <div class="checkin-banner-copy">
+        <strong>${checkin.existing ? '✓ 今日已完成打卡' : checkin.eligible ? '★ 今日计划已完成，可立即打卡' : '今日打卡进度'}</strong>
+        <p>${checkinSubtitle}</p>
+      </div>
+      <div class="gre-actions">
+        <button type="button" id="words-checkin-btn" class="${checkin.eligible && (!checkin.existing || checkin.canRefresh) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡 · 领取证明' : '待达标解锁'}</button>
+      </div>
+    </section>
     <div class="day-grid">
       <section class="day-panel" aria-labelledby="new-label">
         <div class="day-label">${icon('book')}<h2 id="new-label">学习</h2></div>
@@ -584,6 +651,7 @@ function renderWords() {
         </div>
       </div>
       <div class="stats-chart" id="stats-chart" aria-label="近 7 天学习记录"></div>
+      <div class="checkin-history-row" id="checkin-history-row" hidden></div>
     </section>
     <section class="active-book" aria-labelledby="active-book-label"><div><h2 id="active-book-label">当前词库</h2><p id="active-book-name"></p></div>
       <a class="outline-button" href="#vocabulary">查看词库</a></section>
@@ -626,6 +694,25 @@ function renderWords() {
     label.textContent = item.label;
     col.append(value, track, label);
     chart.append(col);
+  }
+  element(view, '#words-checkin-btn').addEventListener('click', performCheckin);
+  const recentCheckins = Object.values(snapshot.checkins ?? {}).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
+  if (recentCheckins.length) {
+    const row = element(view, '#checkin-history-row');
+    row.hidden = false;
+    const label = document.createElement('span');
+    label.className = 'checkin-history-label';
+    label.textContent = '近期打卡证明：';
+    row.append(label);
+    for (const item of recentCheckins) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'checkin-history-pill';
+      btn.textContent = `✓ ${item.date.slice(5)}`;
+      btn.title = `${item.date} · ${item.badge}`;
+      btn.addEventListener('click', () => showCheckinModal(item, userDisplayLabel()));
+      row.append(btn);
+    }
   }
   element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${learnedCount} / ${deck.eligible.length} 个词`;
 

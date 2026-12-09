@@ -72,15 +72,35 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
     return { bank, practiced: practiced.length, wrong: wrong.length, active };
   }));
   if (signal.aborted) return;
+  const checkin = context.getCheckinInfo?.();
+  const goalOptions = checkin ? [...new Set([5, 10, 15, 20, 30, checkin.goal])].sort((a, b) => a - b) : [];
   view.innerHTML = `<section class="gre-page">
     <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">${banks.length ? '选择题库开始练习，或从本机导入新的题目。' : '从 PDF 建立题库，或导入已有题包。'}</p></div>
       <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a></div></header>
+    ${checkin ? `<section class="gre-daily-card" aria-label="今日刷题打卡">
+      <div class="gre-daily-info">
+        <div class="gre-daily-title"><strong>今日刷题 ${checkin.answered} / ${checkin.goal} 题</strong><label class="gre-goal-label">每日目标 <select id="gre-daily-goal" aria-label="每日刷题目标">${goalOptions.map((n) => `<option value="${n}"${n === checkin.goal ? ' selected' : ''}>${n} 题</option>`).join('')}</select></label></div>
+        <progress max="${checkin.goal}" value="${Math.min(checkin.answered, checkin.goal)}"></progress>
+      </div>
+      <button type="button" class="${checkin.eligible && (!checkin.checkedIn || checkin.canRefresh) ? 'primary-button' : 'outline-button'} gre-checkin-btn" id="gre-hub-checkin" ${checkin.eligible || checkin.checkedIn ? '' : 'disabled'}>${checkin.checkedIn && !checkin.canRefresh ? '✓ 今日已打卡 · 查看证明' : checkin.canRefresh ? '更新今日证明' : checkin.eligible ? '★ 立即打卡 · 领取证明' : `再刷 ${Math.max(0, checkin.goal - checkin.answered)} 题解锁打卡`}</button>
+    </section>` : ''}
     ${accountId ? '<p class="gre-help" id="gre-sync-status" role="status"></p>' : ''}
     <div class="gre-bank-list" id="gre-banks-list"></div>
     ${drafts.length ? '<section class="gre-draft-list"><h2>PDF 校对草稿</h2><div class="gre-bank-list" id="gre-drafts-list"></div></section>' : ''}
     ${banks.some((bank) => bank.bank_id === sampleBank.bank_id) ? '' : '<button type="button" class="text-button" id="gre-demo">添加原创演示题库</button>'}
     <p class="gre-field-error" id="gre-hub-error" role="alert"></p>
   </section>`;
+
+  if (checkin) {
+    view.querySelector<HTMLSelectElement>('#gre-daily-goal')?.addEventListener('change', (event) => {
+      checkin.onSetGoal(Number((event.target as HTMLSelectElement).value));
+      void hub(view, context);
+    });
+    view.querySelector('#gre-hub-checkin')?.addEventListener('click', () => {
+      checkin.onCheckin();
+      void hub(view, context);
+    });
+  }
 
   const banksList = element(view, '#gre-banks-list');
   if (!banks.length) {
@@ -614,10 +634,10 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   renderQuestionList();
 }
 
-export async function mountGre(view: HTMLElement, route: string, { accountId, navigate, signal }: Omit<GreScreenContext, 'store'> & { accountId?: string }) {
+export async function mountGre(view: HTMLElement, route: string, { accountId, navigate, signal, onGreAttempt, getCheckinInfo }: Omit<GreScreenContext, 'store'> & { accountId?: string }) {
   const [path, queryPart = ''] = route.split('?', 2);
   const params = new URLSearchParams(queryPart);
-  const context: GreScreenContext = { store: greStorage(accountId), navigate, signal, accountId };
+  const context: GreScreenContext = { store: greStorage(accountId), navigate, signal, accountId, onGreAttempt, getCheckinInfo };
   const bankMatch = bankRoute.exec(path);
   const draftMatch = draftRoute.exec(path);
   const practiceMatch = practiceRoute.exec(path);

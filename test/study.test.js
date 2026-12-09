@@ -6,6 +6,7 @@ import { BUILTIN_ID, createSnapshot, parseSnapshot, validatePlan } from '../shar
 import {
   createProgress, dailyAllowance, dailyProgress, restoreProgress, settleDailyQuestion, settleQuestion, startRound,
 } from '../client/src/vocabulary/study.ts';
+import { certificateCode, evaluateCheckin, recordGreDaily } from '../client/src/app/checkin.ts';
 
 function makeDeck(words) {
   return { words, eligible: words.filter((word) => word.keys.size) };
@@ -268,4 +269,82 @@ test('records and validates daily study history across days', () => {
     '2026-11-30': { normal: 2, review: 3 },
     '2026-12-01': { normal: 1, review: 0 },
   });
+});
+
+test('evaluates daily check-in eligibility, streaks, and snapshot validation', () => {
+  const snapshot = {
+    ...createSnapshot(),
+    plan: { ...shanghaiPlan, newWords: 1, reviews: 1 },
+    greGoal: 2,
+    checkins: {
+      '2026-11-30': {
+        date: '2026-11-30',
+        checkedAt: '2026-11-30T15:00:00.000Z',
+        streak: 1,
+        modes: ['vocab'],
+        badge: '词汇筑基者 · Lexicon Builder',
+        vocab: { normal: 1, review: 0, quizTotal: 0, quizCorrect: 0, sampleTerms: [] },
+        gre: { answered: 0, correct: 0, durationMs: 0, banks: [] },
+      },
+    },
+  };
+
+  // Before completing either goal, check-in is locked
+  const initial = evaluateCheckin(snapshot, 0, [], beforeMidnight);
+  assert.equal(initial.date, '2026-12-01');
+  assert.equal(initial.eligible, false);
+  assert.equal(initial.greDone, false);
+
+  // Recording 2 GRE attempts unlocks GRE track for 2026-12-01
+  recordGreDaily(snapshot, { bankTitle: 'TC Set 1', correct: true, durationMs: 12_000 }, beforeMidnight);
+  recordGreDaily(snapshot, { bankTitle: 'SE Set 1', correct: false, durationMs: 18_000 }, beforeMidnight);
+  assert.equal(snapshot.greDaily?.answered, 2);
+  assert.equal(snapshot.greDaily?.correct, 1);
+
+  const unlocked = evaluateCheckin(snapshot, 0, gre.words.slice(0, 2), beforeMidnight);
+  assert.equal(unlocked.greDone, true);
+  assert.equal(unlocked.eligible, true);
+
+  const built = unlocked.buildCheckin();
+  assert.equal(built.streak, 2);
+  assert.deepEqual(built.modes, ['gre']);
+  assert.equal(built.gre.answered, 2);
+  assert.equal(built.gre.correct, 1);
+  assert.equal(built.gre.durationMs, 30_000);
+  assert.deepEqual(built.gre.banks, ['TC Set 1', 'SE Set 1']);
+  assert.equal(built.vocab.sampleTerms.length, 2);
+  assert.match(certificateCode(built), /^LS-20261201-[0-9A-F]{4}$/);
+
+  // Also completing vocab goal enables dual-mode check-in refresh
+  const progress = createProgress();
+  const round = startRound(progress, 'normal', gre, 'day1', false, 5, Math.floor(beforeMidnight / 86_400_000));
+  round.input = '上斜';
+  submit(round, true);
+  assert.equal(settleDailyQuestion(snapshot, progress, 'normal', round.id, 0, beforeMidnight), true);
+
+  snapshot.checkins[built.date] = built;
+  const refreshed = evaluateCheckin(snapshot, 0, gre.words.slice(0, 2), beforeMidnight);
+  assert.equal(refreshed.vocabDone, true);
+  assert.equal(refreshed.canRefresh, true);
+  const dual = refreshed.buildCheckin();
+  assert.deepEqual(dual.modes, ['vocab', 'gre']);
+  snapshot.checkins[dual.date] = dual;
+
+  // Snapshot round-trip keeps valid checkins/greDaily and strips invalid ones
+  const parsed = parseSnapshot(JSON.stringify({
+    ...snapshot,
+    checkins: {
+      ...snapshot.checkins,
+      bad_date: { ...dual, date: 'bad_date' },
+    },
+  }));
+  assert.equal(parsed.greGoal, 2);
+  assert.equal(parsed.greDaily?.answered, 2);
+  assert.ok(parsed.checkins?.['2026-12-01']);
+  assert.equal(parsed.checkins?.['bad_date'], undefined);
+
+  // Rolling over past midnight resets daily GRE counters for the new study day
+  recordGreDaily(snapshot, { bankTitle: 'RC Set 1', correct: true, durationMs: 9_000 }, afterMidnight);
+  assert.equal(snapshot.greDaily?.date, '2026-12-02');
+  assert.equal(snapshot.greDaily?.answered, 1);
 });

@@ -44,7 +44,7 @@ function shuffleIds(ids: string[]) {
   return copy;
 }
 
-export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, params, navigate, accountId }: GreScreenContext & { bank: GreBank; mode: GreMode; params?: URLSearchParams }) {
+export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, params, navigate, accountId, onGreAttempt, getCheckinInfo }: GreScreenContext & { bank: GreBank; mode: GreMode; params?: URLSearchParams }) {
   const questions = new Map(bank.questions.map((question) => [question.id, question]));
   const materials = new Map(bank.materials.map((material) => [material.id, material]));
   const dayAttempts = await store.attempts(bank.bank_id);
@@ -150,16 +150,27 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       const answeredList = session.queue.map((id) => answers[id]).filter(Boolean);
       const correctCount = answeredList.filter((item) => item.correct).length;
       const wrongCount = answeredList.filter((item) => !item.correct).length;
+      const checkin = getCheckinInfo?.();
+      const checkinButton = checkin && (checkin.eligible || checkin.checkedIn)
+        ? `<button class="outline-button gre-checkin-btn" id="gre-completion-checkin" type="button">${checkin.checkedIn && !checkin.canRefresh ? '✓ 查看今日证明' : checkin.canRefresh ? '更新今日证明' : '★ 立即打卡 · 领取证明'}</button>`
+        : '';
       view.innerHTML = `<section class="gre-practice gre-completion">
         <h1>本轮练习完成</h1>
         <p>答对 ${correctCount} / ${answeredList.length} 题（共 ${session.queue.length} 题） · 总用时 ${formatDuration(sessionElapsedMs)}</p>
         <div class="gre-completion-grid" aria-label="本轮题目回顾"></div>
         <div class="gre-actions">
           <a class="primary-button" href="#gre/bank/${bank.bank_id}">返回题库</a>
+          ${checkinButton}
           ${wrongCount ? `<a class="outline-button" href="#gre/practice/${bank.bank_id}/wrong">重练错题 (${wrongCount})</a>` : ''}
           ${session.queue.length ? '<button class="outline-button" id="gre-review-first" type="button">回看题目</button>' : ''}
         </div>
       </section>`;
+      view.querySelector('#gre-completion-checkin')?.addEventListener('click', () => {
+        checkin?.onCheckin();
+        const btn = view.querySelector<HTMLButtonElement>('#gre-completion-checkin');
+        const next = getCheckinInfo?.();
+        if (btn && next) btn.textContent = next.checkedIn && !next.canRefresh ? '✓ 查看今日证明' : '更新今日证明';
+      });
       const grid = element(view, '.gre-completion-grid');
       session.queue.forEach((qid, idx) => {
         const item = questions.get(qid);
@@ -444,7 +455,9 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
           const submitted = selected();
           const correct = gradeQuestion(question, submitted);
           const durationMs = Math.round(questionTimers.get(question.id) ?? 0);
+          const alreadyAnswered = !!answers[question.id];
           session = await store.submit(bank.bank_id, session, { questionId: question.id, submitted, correct, durationMs }, sessionElapsedMs);
+          if (!alreadyAnswered) onGreAttempt?.({ bankTitle: bank.title, correct, durationMs });
           syncProgressRemote();
           await render();
         });

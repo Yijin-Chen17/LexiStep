@@ -20,6 +20,24 @@ export interface DailyStudy {
 
 export type StudyHistory = Record<string, { normal: number; review: number }>;
 
+export interface GreDailyStats {
+  date: string;
+  answered: number;
+  correct: number;
+  durationMs: number;
+  banks: string[];
+}
+
+export interface DailyCheckin {
+  date: string;
+  checkedAt: string;
+  vocab: { normal: number; review: number; quizTotal: number; quizCorrect: number; sampleTerms: string[] };
+  gre: { answered: number; correct: number; durationMs: number; banks: string[] };
+  modes: ('vocab' | 'gre')[];
+  streak: number;
+  badge: string;
+}
+
 export interface ImportedVocabulary {
   name: string;
   csv: string;
@@ -36,13 +54,16 @@ export interface StudySnapshot {
   plan: StudyPlan | null;
   daily: DailyStudy | null;
   history?: StudyHistory;
+  greGoal?: number;
+  greDaily?: GreDailyStats | null;
+  checkins?: Record<string, DailyCheckin>;
   quiz?: unknown;
 }
 
 export const BUILTIN_ID = 'gre';
 export const STORAGE_KEY = 'lexistep.study.v1';
-export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2, unitSize: 50 } as const;
-export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8, minUnitSize: 5, unitSize: 500 };
+export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2, unitSize: 50, greGoal: 10 } as const;
+export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8, minUnitSize: 5, unitSize: 500, greGoal: 200 };
 
 export function createSnapshot(): StudySnapshot {
   return { version: 1, learningVersion: 2, activeDeck: BUILTIN_ID, imports: {}, decks: {}, practiceKind: 'normal', plan: null, daily: null };
@@ -98,6 +119,66 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
       .slice(-366)
     : [];
   const history = historyEntries.length ? Object.fromEntries(historyEntries) : undefined;
+  const greGoal = isInteger(snapshot.greGoal) && snapshot.greGoal >= 1 && snapshot.greGoal <= PLAN_LIMITS.greGoal
+    ? snapshot.greGoal : undefined;
+  const gd = snapshot.greDaily;
+  const greDaily = isRecord(gd) && typeof gd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(gd.date) &&
+    isSafeInteger(gd.answered) && gd.answered >= 0 &&
+    isSafeInteger(gd.correct) && gd.correct >= 0 && gd.correct <= gd.answered &&
+    isSafeInteger(gd.durationMs) && gd.durationMs >= 0 &&
+    Array.isArray(gd.banks)
+    ? {
+      date: gd.date,
+      answered: gd.answered,
+      correct: gd.correct,
+      durationMs: gd.durationMs,
+      banks: gd.banks.filter((b): b is string => typeof b === 'string' && b.length <= 200).slice(0, 20),
+    } : undefined;
+  const checkinEntries = isRecord(snapshot.checkins)
+    ? Object.entries(snapshot.checkins)
+      .filter((entry): entry is [string, DailyCheckin] => {
+        const [date, item] = entry;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isRecord(item) || item.date !== date ||
+            typeof item.checkedAt !== 'string' || item.checkedAt.length > 40 ||
+            typeof item.badge !== 'string' || item.badge.length > 80 ||
+            !isInteger(item.streak) || item.streak < 1 ||
+            !Array.isArray(item.modes) || !item.modes.length ||
+            !item.modes.every((m) => m === 'vocab' || m === 'gre') ||
+            !isRecord(item.vocab) || !isRecord(item.gre)) return false;
+        return isSafeInteger(item.vocab.normal) && item.vocab.normal >= 0 &&
+          isSafeInteger(item.vocab.review) && item.vocab.review >= 0 &&
+          isSafeInteger(item.vocab.quizTotal) && item.vocab.quizTotal >= 0 &&
+          isSafeInteger(item.vocab.quizCorrect) && item.vocab.quizCorrect >= 0 &&
+          Array.isArray(item.vocab.sampleTerms) &&
+          isSafeInteger(item.gre.answered) && item.gre.answered >= 0 &&
+          isSafeInteger(item.gre.correct) && item.gre.correct >= 0 &&
+          isSafeInteger(item.gre.durationMs) && item.gre.durationMs >= 0 &&
+          Array.isArray(item.gre.banks);
+      })
+      .map(([date, item]): [string, DailyCheckin] => [date, {
+        date,
+        checkedAt: item.checkedAt,
+        badge: item.badge,
+        streak: item.streak,
+        modes: [...new Set(item.modes)],
+        vocab: {
+          normal: item.vocab.normal,
+          review: item.vocab.review,
+          quizTotal: item.vocab.quizTotal,
+          quizCorrect: item.vocab.quizCorrect,
+          sampleTerms: item.vocab.sampleTerms.filter((t): t is string => typeof t === 'string' && t.length <= 160).slice(0, 8),
+        },
+        gre: {
+          answered: item.gre.answered,
+          correct: item.gre.correct,
+          durationMs: item.gre.durationMs,
+          banks: item.gre.banks.filter((b): b is string => typeof b === 'string' && b.length <= 200).slice(0, 20),
+        },
+      }])
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-366)
+    : [];
+  const checkins = checkinEntries.length ? Object.fromEntries(checkinEntries) : undefined;
   return {
     version: 1,
     learningVersion: 2,
@@ -108,6 +189,9 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     plan: snapshot.learningVersion !== 2 && plan?.repetitions === 3 ? { ...plan, repetitions: 2 } : plan,
     daily,
     ...(history ? { history } : {}),
+    ...(greGoal !== undefined ? { greGoal } : {}),
+    ...(greDaily !== undefined ? { greDaily } : {}),
+    ...(checkins ? { checkins } : {}),
     ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };
 }
