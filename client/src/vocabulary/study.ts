@@ -368,35 +368,64 @@ export function refillLearning(snapshot: StudySnapshot, progress: VocabularyProg
   return true;
 }
 
+function savePromptMeaning(progress: VocabularyProgress, word: VocabularyWord, prompt: StudyRound) {
+  const feedback = prompt.feedback;
+  if (feedback?.source !== 'text' || feedback.manual !== true || !feedback.saveMeaning) return;
+  const meaning = personalMeaning(prompt.input);
+  if (meaning && !isCorrect(meaning, wordForPractice(progress, word))) {
+    const previous = Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : [];
+    progress.meanings = { ...progress.meanings, [word.id]: [...previous, meaning] };
+  }
+}
+
+function recordLearnedWord(snapshot: StudySnapshot, progress: VocabularyProgress, id: string, now: number) {
+  const day = dailyProgress(snapshot, now);
+  recordDailyHistory(snapshot, { ...day, normal: day.normal + 1 });
+  const prior = progress.learnedToday?.date === day.date ? progress.learnedToday.ids : [];
+  progress.learnedToday = { date: day.date, ids: [...new Set([...prior, id])] };
+  scheduleMemory(snapshot, progress, id, true, now);
+}
+
+function finishLearningBatch(snapshot: StudySnapshot, progress: VocabularyProgress, batch: LearningBatch, now: number, deck?: VocabularyDeck) {
+  while (batch.items[0]?.stage === 'mastered') {
+    batch.items.shift();
+    if (!batch.range) progress.offset += 1;
+  }
+  if (deck) refillLearning(snapshot, progress, deck, now);
+  if (!batch.items.some((item) => item.stage !== 'mastered')) progress.learning = null;
+}
+
+export function completeLegacyCheckpoints(snapshot: StudySnapshot, progress: VocabularyProgress, deck: VocabularyDeck, now: number) {
+  const batch = progress.learning;
+  if (!snapshot.plan || !batch) return false;
+  const checkpoints = batch.items.filter((item) => item.stage === 'checkpoint');
+  if (!checkpoints.length) return false;
+  for (const item of checkpoints) {
+    if (batch.prompt?.queue[0] === item.id) {
+      const word = deck.byId.get(item.id);
+      if (word) savePromptMeaning(progress, word, batch.prompt);
+      batch.prompt = null;
+    }
+    item.stage = 'mastered';
+    recordLearnedWord(snapshot, progress, item.id, now);
+  }
+  finishLearningBatch(snapshot, progress, batch, now);
+  return true;
+}
+
 export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProgress, item: LearningWord, word: VocabularyWord, now: number, deck?: VocabularyDeck) {
   const batch = progress.learning;
   const prompt = batch?.prompt;
   if (!snapshot.plan?.reviews || !dailyAllowance(snapshot, 'normal', now) || !batch || !prompt?.feedback ||
-      item.id !== word.id || item.id !== prompt.queue[0] || !batch.items.includes(item) ||
-      (item.stage !== 'recall' && item.stage !== 'checkpoint')) return false;
+      item.id !== word.id || item.id !== prompt.queue[0] || !batch.items.includes(item) || item.stage !== 'recall') return false;
   const feedback = prompt.feedback;
   const correct = feedback.manual ?? feedback.automatic;
-  if (feedback.source === 'text' && feedback.manual === true && feedback.saveMeaning) {
-    const meaning = personalMeaning(prompt.input);
-    if (meaning && !isCorrect(meaning, wordForPractice(progress, word))) {
-      const previous = Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : [];
-      progress.meanings = { ...progress.meanings, [word.id]: [...previous, meaning] };
-    }
-  }
+  savePromptMeaning(progress, word, prompt);
   const mastered = finishRecall(batch, item, correct, now);
   if (!correct) markMistake(progress, word.id, now);
   if (mastered) {
-    const day = dailyProgress(snapshot, now);
-    recordDailyHistory(snapshot, { ...day, normal: day.normal + 1 });
-    const prior = progress.learnedToday?.date === day.date ? progress.learnedToday.ids : [];
-    progress.learnedToday = { date: day.date, ids: [...new Set([...prior, item.id])] };
-    scheduleMemory(snapshot, progress, item.id, true, now);
-    while (batch.items[0]?.stage === 'mastered') {
-      batch.items.shift();
-      if (!batch.range) progress.offset += 1;
-    }
-    if (deck) refillLearning(snapshot, progress, deck, now);
-    if (!batch.items.length || batch.items.every((entry) => entry.stage === 'mastered')) progress.learning = null;
+    recordLearnedWord(snapshot, progress, item.id, now);
+    finishLearningBatch(snapshot, progress, batch, now, deck);
   }
   return true;
 }

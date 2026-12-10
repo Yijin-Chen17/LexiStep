@@ -1,7 +1,7 @@
 import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabulary } from '../vocabulary/vocabulary.ts';
 import { BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
-  beginLearning, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
+  beginLearning, completeLegacyCheckpoints, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
   refillLearning, restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
 } from '../vocabulary/study.ts';
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
@@ -273,11 +273,14 @@ function performCheckin() {
   if (record) openCheckin(record);
 }
 
-function prepareReviewHistory() {
+function prepareStudyProgress() {
   let changed = false;
   const now = Date.now();
   for (const [id, saved] of Object.entries(snapshot.decks)) {
-    if (!isRecord(saved) || Array.isArray(saved.memory)) continue;
+    if (!isRecord(saved)) continue;
+    const hasCheckpoints = isRecord(saved.learning) && Array.isArray(saved.learning.items) &&
+      saved.learning.items.some((item: unknown) => isRecord(item) && item.stage === 'checkpoint');
+    if (Array.isArray(saved.memory) && !hasCheckpoints) continue;
     let sourceDeck;
     try {
       sourceDeck = getDeck(id);
@@ -288,6 +291,7 @@ function prepareReviewHistory() {
     const entry = id === deck.id ? progress : restoreProgress(saved, sourceDeck);
     snapshot.decks[id] = entry;
     changed = initializeReviewHistory(snapshot, entry, sourceDeck, now) || changed;
+    changed = completeLegacyCheckpoints(snapshot, entry, sourceDeck, now) || changed;
   }
   if (changed) persist();
 }
@@ -347,7 +351,7 @@ function updatePage(focusAnswer = false) {
   app.classList.toggle('is-practicing', focused);
   practiceExit.hidden = !focused;
   practiceExit.href = gre?.back ?? '#words';
-  if (snapshot.plan) prepareReviewHistory();
+  if (snapshot.plan) prepareStudyProgress();
   const title = gre ? 'GRE 刷题' : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
   element(document, '#page-name').textContent = title;
   document.title = `LexiStep · ${title}`;
@@ -613,7 +617,7 @@ function renderWords() {
   const activeSection = pending?.range ? sections.find((section) => section.start === pending.range!.start && section.end === pending.range!.end) : undefined;
   const newCaption = day.normal >= plan.newWords ? '今日新词目标已完成'
     : !plan.reviews ? '复习上限为 0，已暂停安排新词'
-    : pending ? (activeSection ? `继续第 ${activeSection.index + 1} 板块（第 ${activeSection.start + 1}–${activeSection.end} 词）` : '继续当前批次的记忆与复测')
+    : pending ? (activeSection ? `继续第 ${activeSection.index + 1} 板块（第 ${activeSection.start + 1}–${activeSection.end} 词）` : '继续练习当前批次的单词')
     : !newLeft ? '今日新词额度已分配或复习安排较满'
     : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, remainingWords)} 个新词`;
   const reviewCaption = !plan.reviews ? '已暂停每日复习'
@@ -835,7 +839,7 @@ function renderPlanSettings(first: boolean) {
         <input id="daily-new" name="newWords" type="number" value="${plan.newWords}" min="1" max="${PLAN_LIMITS.newWords}" step="1" required aria-describedby="daily-new-hint"></div>
       <div class="plan-field"><div><label for="daily-reviews">每日复习上限</label><p id="daily-reviews-hint">安排到期日时会参考这个数量。填 0 可暂停复习和新词。</p></div>
         <input id="daily-reviews" name="reviews" type="number" value="${plan.reviews}" min="0" max="${PLAN_LIMITS.reviews}" step="1" required aria-describedby="daily-reviews-hint"></div>
-      <div class="plan-field"><div><label for="repetitions">每词连续答对次数</label><p id="repetitions-hint">达到次数后安排一次延迟复测。修改后从下一批新词生效。</p></div>
+      <div class="plan-field"><div><label for="repetitions">每词连续答对次数</label><p id="repetitions-hint">达到次数后记为学会，并安排间隔复习。修改后从下一批新词生效。</p></div>
         <input id="repetitions" type="number" value="${plan.repetitions ?? PLAN_DEFAULTS.repetitions}" min="1" max="${PLAN_LIMITS.repetitions}" step="1" required aria-describedby="repetitions-hint"></div>
       <div class="plan-field"><div><label for="unit-size">每板块词数</label><p id="unit-size-hint">按该数量把词库分成若干学习板块，可直接选择背诵后面的板块。</p></div>
         <input id="unit-size" type="number" value="${plan.unitSize ?? PLAN_DEFAULTS.unitSize}" min="${PLAN_LIMITS.minUnitSize}" max="${PLAN_LIMITS.unitSize}" step="1" required aria-describedby="unit-size-hint"></div>
@@ -962,7 +966,7 @@ function renderPractice(focusAnswer = false) {
       batch.prompt = newPrompt(`${now}-${++roundSequence}`, [word.id], batch.mode);
       persist();
     }
-    const label = `${sectionTag}${item.stage === 'checkpoint' ? '延迟复测' : `连续答对 ${item.streak} / ${batch.target}`}`;
+    const label = `${sectionTag}连续答对 ${item.streak} / ${batch.target}`;
     return renderWordPrompt(batch.prompt, word, flow, label, deck.eligible, focusAnswer);
   }
 

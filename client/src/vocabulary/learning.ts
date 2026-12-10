@@ -5,10 +5,10 @@ import type { StudyRound } from './study.ts';
 
 export const LEARNING_BATCH_SIZE = 10;
 const RECALL_GAP = { activities: 2, milliseconds: 15_000 };
-const CHECKPOINT_GAP = { activities: 4, milliseconds: 30_000 };
 
 export interface LearningWord {
   id: string;
+  // Saved batches can still contain the former checkpoint stage.
   stage: 'intro' | 'recall' | 'checkpoint' | 'mastered';
   streak: number;
   dueStep: number;
@@ -46,20 +46,18 @@ export function isLearningWord(value: unknown): value is LearningWord {
 }
 
 export function selectLearningWord(batch: LearningBatch, now: number) {
-  const pending = batch.items.filter((item) => item.stage !== 'mastered');
+  const pending = batch.items.filter((item) => item.stage === 'intro' || item.stage === 'recall');
   const current = pending.find((item) => item.id === batch.prompt?.queue[0]);
   if (current) return current;
   const intro = pending.find((item) => item.stage === 'intro');
   if (intro) return intro;
   const due = pending.filter((item) => item.stage !== 'intro' && (batch.step >= item.dueStep || now >= item.dueTime));
-  // A delayed check takes priority once due. The oldest scheduled recall comes first within a stage.
-  return due.sort((a, b) => Number(b.stage === 'checkpoint') - Number(a.stage === 'checkpoint') || a.dueStep - b.dueStep)[0];
+  return due.sort((a, b) => a.dueStep - b.dueStep)[0];
 }
 
 function schedule(batch: LearningBatch, item: LearningWord, now: number) {
-  const gap = item.stage === 'checkpoint' ? CHECKPOINT_GAP : RECALL_GAP;
-  item.dueStep = batch.step + gap.activities;
-  item.dueTime = now + gap.milliseconds;
+  item.dueStep = batch.step + RECALL_GAP.activities;
+  item.dueTime = now + RECALL_GAP.milliseconds;
 }
 
 export function rememberWord(batch: LearningBatch, item: LearningWord, now: number) {
@@ -70,15 +68,14 @@ export function rememberWord(batch: LearningBatch, item: LearningWord, now: numb
 }
 
 export function finishRecall(batch: LearningBatch, item: LearningWord, correct: boolean, now: number) {
-  if (item.stage !== 'recall' && item.stage !== 'checkpoint') return false;
+  if (item.stage !== 'recall') return false;
   batch.step += 1;
   batch.prompt = null;
-  if (correct && item.stage === 'checkpoint') {
+  item.streak = correct ? item.streak + 1 : 0;
+  if (item.streak >= batch.target) {
     item.stage = 'mastered';
     return true;
   }
-  item.streak = correct ? item.streak + 1 : 0;
-  item.stage = item.streak >= batch.target ? 'checkpoint' : 'recall';
   schedule(batch, item, now);
   return false;
 }

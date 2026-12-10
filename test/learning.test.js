@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createSnapshot, parseSnapshot } from '../shared/study-snapshot.ts';
 import { rememberWord, selectLearningWord } from '../client/src/vocabulary/learning.ts';
 import { openDailyQuiz, settleQuiz } from '../client/src/vocabulary/quiz.ts';
-import { beginLearning, createProgress, dailyProgress, deckLearnedCount, deckSections, learningAllowance, newPrompt, restoreProgress, settleLearning, wordForPractice } from '../client/src/vocabulary/study.ts';
+import { beginLearning, completeLegacyCheckpoints, createProgress, dailyProgress, deckLearnedCount, deckSections, learningAllowance, newPrompt, restoreProgress, settleLearning, wordForPractice } from '../client/src/vocabulary/study.ts';
 import { isCorrect, readVocabulary } from '../client/src/vocabulary/vocabulary.ts';
 
 const now = Date.parse('2026-12-02T08:00:00Z');
@@ -26,7 +26,7 @@ function answer(snapshot, progress, item, when, correct, manual = null, saveMean
   assert.equal(settleLearning(snapshot, progress, item, word, when), true);
 }
 
-test('requires an initial look, consecutive correct recalls, and a later pass before charging a new word', () => {
+test('masters a new word as soon as the required consecutive recalls are correct', () => {
   const { snapshot, progress } = setup();
   const batch = beginLearning(snapshot, progress, deck, now);
   assert.equal(selectLearningWord(batch, now).stage, 'intro');
@@ -34,19 +34,46 @@ test('requires an initial look, consecutive correct recalls, and a later pass be
   const [item] = batch.items;
   assert.equal(selectLearningWord(batch, now).id, item.id);
   answer(snapshot, progress, item, now, true);
+  assert.equal(item.stage, 'recall');
+  assert.equal(dailyProgress(snapshot, now).normal, 0);
   answer(snapshot, progress, item, now + 15_000, false);
   assert.equal(item.streak, 0);
   answer(snapshot, progress, item, now + 30_000, true);
   answer(snapshot, progress, item, now + 45_000, true);
-  assert.equal(item.stage, 'checkpoint');
-  assert.equal(dailyProgress(snapshot, now).normal, 0);
-  assert.notEqual(selectLearningWord(batch, now + 45_001)?.id, item.id);
-  answer(snapshot, progress, item, now + 75_000, true);
   assert.equal(item.stage, 'mastered');
+  assert.notEqual(selectLearningWord(batch, now + 45_001)?.id, item.id);
   assert.equal(dailyProgress(snapshot, now).normal, 1);
   assert.deepEqual(progress.learnedToday.ids, [item.id]);
   assert.equal(progress.memory.length, 1);
+  assert.ok(progress.memory[0].dueDay > progress.memory[0].lastDay);
+  assert.deepEqual(openDailyQuiz(snapshot, new Map([[item.id, deck.byId.get(item.id)]]), now).queue, [item.id]);
   assert.equal(learningAllowance(snapshot, now), 0);
+});
+
+test('credits legacy checkpoints once and keeps an in-progress recall in the same batch', () => {
+  const { snapshot, progress } = setup();
+  const batch = beginLearning(snapshot, progress, deck, now);
+  const [earned, pending] = batch.items;
+  earned.stage = 'checkpoint';
+  earned.streak = batch.target;
+  earned.dueTime = now + 30_000;
+  pending.stage = 'recall';
+  batch.prompt = newPrompt('pending-recall', [pending.id], 'text');
+  batch.prompt.input = '乙';
+
+  const stored = parseSnapshot(JSON.stringify(snapshot));
+  const restored = stored.decks.gre = restoreProgress(stored.decks.gre, deck);
+  assert.equal(completeLegacyCheckpoints(stored, restored, deck, now), true);
+  assert.equal(restored.offset, 1);
+  assert.equal(restored.learning.prompt.input, '乙');
+  assert.deepEqual(restored.learnedToday.ids, [earned.id]);
+  assert.equal(restored.memory[0].id, earned.id);
+  assert.equal(dailyProgress(stored, now).normal, 1);
+
+  const reloaded = parseSnapshot(JSON.stringify(stored));
+  const reopened = reloaded.decks.gre = restoreProgress(reloaded.decks.gre, deck);
+  assert.equal(completeLegacyCheckpoints(reloaded, reopened, deck, now), false);
+  assert.equal(dailyProgress(reloaded, now).normal, 1);
 });
 
 test('restores an active prompt and its chosen personal meaning without changing the source vocabulary', () => {
@@ -95,8 +122,9 @@ test('refills a rolling pool after out-of-order mastery and restores it without 
   const batch = beginLearning(snapshot, progress, large, now);
   assert.equal(batch.items.length, 10);
   const item = batch.items[4];
-  item.stage = 'checkpoint';
-  batch.prompt = newPrompt('checkpoint', [item.id], 'text');
+  item.stage = 'recall';
+  item.streak = batch.target - 1;
+  batch.prompt = newPrompt('mastery', [item.id], 'text');
   batch.prompt.input = '释义4';
   batch.prompt.feedback = { source: 'text', automatic: true, manual: null, selected: null };
   assert.equal(settleLearning(snapshot, progress, item, many[4], now, large), true);
@@ -144,8 +172,9 @@ test('supports jumping directly to a later deck section without starting from th
   assert.equal(restored.learning.items[0].id, many[12].id);
 
   const item = restored.learning.items[0];
-  item.stage = 'checkpoint';
-  restored.learning.prompt = newPrompt('section-check', [item.id], 'text');
+  item.stage = 'recall';
+  item.streak = restored.learning.target - 1;
+  restored.learning.prompt = newPrompt('section-mastery', [item.id], 'text');
   restored.learning.prompt.input = '释义12';
   restored.learning.prompt.feedback = { source: 'text', automatic: true, manual: null, selected: null };
   assert.equal(settleLearning(reloaded, restored, item, many[12], now, large), true);
