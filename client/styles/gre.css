@@ -1,22 +1,39 @@
-.module-entry + .module-entry { margin-top: 16px; }
-.gre-page { width: min(100%, 1110px); margin-inline: auto; padding: clamp(26px, 4vw, 52px) clamp(16px, 4vw, 64px); }
+.gre-page { width: min(100%, var(--workspace-width)); margin-inline: auto; padding: clamp(24px, 3vw, 44px) var(--workspace-gutter) 48px; }
 .gre-page .page-intro { margin-bottom: 20px; }
-.gre-daily-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 18px; margin-bottom: 18px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.gre-daily-info { flex: 1 1 260px; display: grid; gap: 8px; min-width: 0; }
-.gre-daily-card .checkin-history-row { flex: 1 0 100%; margin-top: 0; }
-.gre-daily-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: .92rem; }
+.gre-daily-card {
+  --progress-fill: var(--study-new);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px clamp(16px, 4vw, 46px);
+  padding: clamp(16px, 2.5vw, 24px);
+  border: 1px solid var(--accent-line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.gre-daily-card .checkin-history-row { grid-column: 1 / -1; margin-top: 0; }
+.gre-daily-info h2 { font-size: .94rem; }
+.gre-daily-info .day-number { margin: 8px 0 11px; }
+.gre-daily-info .day-number strong { font-weight: inherit; }
+.gre-daily-controls { display: grid; justify-items: end; gap: 8px; }
 .gre-goal-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
-.gre-goal-label select { min-height: 30px; padding: 0 8px; font-size: .82rem; }
-.gre-checkin-btn { min-height: 38px; padding: 0 14px; font-size: .84rem; }
+.gre-goal-label select { min-height: 36px; padding-inline: 8px; font-size: .82rem; }
+.gre-checkin-btn { min-height: 40px; padding: 0 14px; font-size: .84rem; }
 .gre-actions, .gre-pager, .gre-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 12px; }
 .gre-actions .primary-button { min-height: 42px; }
 .gre-help { color: var(--muted); font-size: .875rem; line-height: 1.55; margin: 8px 0; overflow-wrap: anywhere; }
 .gre-field-error { color: var(--wrong); font-size: .875rem; margin-top: 8px; overflow-wrap: anywhere; }
 .gre-field-error:empty { display: none; }
+.gre-bank-section { margin-top: 24px; }
+.gre-bank-section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.gre-bank-section-head h2 { font-size: 1.05rem; }
+.gre-bank-empty { display: grid; justify-items: center; gap: 10px; padding: clamp(22px, 4vw, 46px) 16px; border: 1px dashed var(--control-line); border-radius: 16px; text-align: center; }
+.gre-bank-empty h3 { font-size: 1rem; }
+.gre-bank-empty p { margin-bottom: 4px; color: var(--muted); font-size: .87rem; line-height: 1.55; }
 .gre-bank-list { display: grid; gap: 10px; margin-block: 16px; }
-.gre-bank-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px; border: 1px solid var(--line); border-radius: 12px; }
+.gre-bank-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-width: 0; padding: 17px 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
 .gre-bank-row h3 { font-size: 1rem; overflow-wrap: anywhere; }
-.gre-bank-row p { margin-top: 6px; color: var(--muted); font-size: .85rem; }
+.gre-bank-row p { margin-top: 6px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
 .gre-draft-list { margin-top: 28px; }
 .gre-draft-list h2, .gre-editor-block h2 { font-size: 1rem; }
 .gre-import-form, .gre-bank-start { display: grid; gap: 16px; max-width: 640px; }
@@ -189,6 +206,10 @@
   .gre-shortcut-hint { display: none; }
 }
 @media (max-width: 680px) {
+  .gre-hub .page-intro > .gre-actions { width: 100%; }
+  .gre-hub .page-intro > .gre-actions > * { flex: 1 0 auto; min-height: 42px; }
+  .gre-daily-card { grid-template-columns: minmax(0, 1fr); }
+  .gre-daily-controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
   .workspace:has(.gre-editor) .topbar { display: none; }
   .gre-editor { padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
   .gre-editor-layout { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr); gap: 8px; }

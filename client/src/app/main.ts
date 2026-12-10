@@ -12,6 +12,7 @@ import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
 import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
+import { setupTheme } from './theme.ts';
 
 import type { AnswerMode, DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { errorMessage, isRecord } from '../../../shared/validation.ts';
@@ -542,24 +543,38 @@ function rate(correct: number, answered: number) {
   return answered ? `${Math.round(100 * correct / answered)}%` : '—';
 }
 
+function studyDateLabel(date: string) {
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric', weekday: 'long' })
+    .format(new Date(`${date}T00:00:00Z`));
+}
+
 function renderHome() {
-  view.innerHTML = `<div class="hub-page">
-    <header class="hub-heading"><div><span class="hub-eyebrow">YOUR LEARNING SPACE</span><h1>今天也向前一步</h1><p>选择一个学习模块，继续积累你的每一天。</p></div><span class="hub-date">${new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</span></header>
-    <div class="hub-section-heading"><div><h2>学习模块</h2><p>按照自己的节奏开始</p></div><span>2 个模块</span></div>
-    <section class="module-entry" aria-labelledby="words-title">
-      <span class="module-icon">${icon('book')}</span>
-      <div class="module-entry-content">
-        <span class="module-category">VOCABULARY</span><h2 id="words-title">背单词</h2>
-        <p>制定每日计划，通过间隔复习记住更多单词。</p>
-      </div>
-      <a class="primary-button" href="#words">${snapshot.plan ? '进入背单词' : '设置学习计划'}</a>
-    </section>
-    <section class="module-entry" aria-labelledby="gre-title">
-      <span class="module-icon">${icon('practice')}</span>
-      <div class="module-entry-content"><span class="module-category">PRACTICE</span><h2 id="gre-title">GRE 刷题</h2><p>导入题本、按题型练习，把错题变成进步。</p></div>
-      <a class="primary-button" href="#gre">进入刷题</a>
-    </section>
-    <div class="hub-note"><span>${icon('check')}</span><p><strong>一点一滴，都是进步</strong><br>你的学习进度会在这里持续记录。</p></div>
+  const day = dailyProgress(snapshot);
+  const answered = snapshot.greDaily?.date === day.date ? snapshot.greDaily.answered : 0;
+  view.innerHTML = `<div class="hub-page home-page">
+    <header class="home-hero">
+      <div class="home-heading"><time datetime="${day.date}">${studyDateLabel(day.date)}</time><h1>学习工作台</h1></div>
+      <section class="home-summary" aria-labelledby="home-summary-title">
+        <h2 id="home-summary-title">今日进度</h2>
+        <dl>
+          <div><dt>新学单词</dt><dd>${day.normal}</dd></div>
+          <div><dt>复习单词</dt><dd>${day.review}</dd></div>
+          <div><dt>GRE 作答</dt><dd>${answered}</dd></div>
+        </dl>
+      </section>
+    </header>
+    <div class="home-modules">
+      <section class="module-entry" aria-labelledby="words-title">
+        <span class="module-icon">${icon('book')}</span>
+        <div><h2 id="words-title">背单词</h2><p>学习新词、安排间隔复习，完成今日检测。</p></div>
+        <a class="primary-button" href="#words">${snapshot.plan ? '进入背单词' : '设置学习计划'}${icon('arrow-right')}</a>
+      </section>
+      <section class="module-entry module-entry-gre" aria-labelledby="gre-title">
+        <span class="module-icon">${icon('practice')}</span>
+        <div><h2 id="gre-title">GRE 刷题</h2><p>从 PDF 或题包建立题库，按题型练习或重练错题。</p></div>
+        <a class="outline-button" href="#gre">进入刷题${icon('arrow-right')}</a>
+      </section>
+    </div>
   </div>`;
 }
 
@@ -611,32 +626,23 @@ function renderWords() {
     : checkin.eligible
     ? '今日计划已达标，立即打卡生成学习完成证明！'
     : `还差 ${[remNew && `${remNew} 个新词`, remRev && `${remRev} 个复习`].filter(Boolean).join(' · ') || '复习待清零'}（或刷满 ${checkin.greGoal} 道 GRE 题）即可打卡`;
-  view.innerHTML = `<div class="hub-page">
-    <header class="hub-heading page-intro"><div><h1>背单词</h1><p>今日学习</p></div>
+  view.innerHTML = `<div class="hub-page study-dashboard">
+    <header class="hub-heading page-intro"><div><h1>背单词</h1><p><time datetime="${day.date}">${studyDateLabel(day.date)}</time></p></div>
       <a class="outline-button" href="#settings">${icon('settings')}学习设置</a></header>
-    <section class="checkin-banner${checkin.existing ? ' is-checked' : checkin.eligible ? ' is-ready' : ''}" aria-label="今日打卡">
-      <div class="checkin-banner-copy">
-        <strong>${checkin.existing ? '✓ 今日已完成打卡' : checkin.eligible ? '★ 今日计划已完成，可立即打卡' : '今日打卡进度'}</strong>
-        <p>${checkinSubtitle}</p>
-      </div>
-      <div class="gre-actions">
-        <button type="button" id="words-checkin-btn" class="${checkin.canRefresh || (checkin.eligible && !checkin.existing) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡 · 领取证明' : '待达标解锁'}</button>
-      </div>
-    </section>
     <div class="day-grid">
-      <section class="day-panel" aria-labelledby="new-label">
-        <div class="day-label">${icon('book')}<h2 id="new-label">学习</h2></div>
+      <section class="day-panel day-panel-new" aria-labelledby="new-label">
+        <div class="day-label">${icon('book')}<h2 id="new-label">学习新词</h2></div>
         <p class="day-number">${day.normal} <span>/ ${plan.newWords} 词</span></p>
         <progress aria-label="今日新词进度" max="${plan.newWords}" value="${Math.min(day.normal, plan.newWords)}"></progress>
         <p class="day-caption">${newCaption}</p>
         <button class="primary-button" type="button" data-action="${deckDone ? 'restart-dashboard' : 'study-new'}" ${canLearn ? '' : 'disabled'}>${deckDone ? '重新学习词库' : pending ? '继续学习' : '学习新词'}</button>
-        <div class="day-review">
-          <div class="day-label">${icon('review')}<h3>间隔复习</h3></div>
-          <p class="day-number">${day.review} <span>/ ${plan.reviews} 词</span></p>
-          <progress aria-label="今日复习进度" max="${plan.reviews || 1}" value="${Math.min(day.review, plan.reviews)}"></progress>
-          <p class="day-caption">${reviewCaption}</p>
-          <button class="outline-button" type="button" data-action="review" ${reviewDeck ? '' : 'disabled'}>${reviewDeck && reviewDeck !== deck.id ? '复习其他词库' : '开始复习'}</button>
-        </div>
+      </section>
+      <section class="day-panel day-panel-review" aria-labelledby="review-label">
+        <div class="day-label">${icon('review')}<h2 id="review-label">间隔复习</h2></div>
+        <p class="day-number">${day.review} <span>/ ${plan.reviews} 词</span></p>
+        <progress aria-label="今日复习进度" max="${plan.reviews || 1}" value="${Math.min(day.review, plan.reviews)}"></progress>
+        <p class="day-caption">${reviewCaption}</p>
+        <button class="outline-button" type="button" data-action="review" ${reviewDeck ? '' : 'disabled'}>${reviewDeck && reviewDeck !== deck.id ? '复习其他词库' : '开始复习'}</button>
       </section>
       <section class="day-panel" aria-labelledby="quiz-label">
         <div class="day-label">${icon('practice')}<h2 id="quiz-label">今日检测</h2></div>
@@ -646,17 +652,27 @@ function renderWords() {
         <button class="outline-button" type="button" data-action="quiz" ${learned.size ? '' : 'disabled'}>${tested >= learned.size && learned.size ? '查看检测结果' : tested ? '继续检测' : '开始检测'}</button>
       </section>
     </div>
-    <section class="stats-panel" aria-labelledby="stats-heading">
-      <div class="stats-head">
-        <h2 id="stats-heading">学习统计</h2>
-        <div class="stats-kpis">
-          <span>累计打卡 <strong id="stat-days"></strong></span>
-          <span>连续打卡 <strong id="stat-streak"></strong></span>
-          <span>已掌握 <strong id="stat-mastered"></strong></span>
-          <a href="#review" class="stats-mistake-link">错题本 <strong id="stat-mistakes"></strong></a>
-        </div>
+    <section class="checkin-banner${checkin.existing ? ' is-checked' : checkin.eligible ? ' is-ready' : ''}" aria-labelledby="words-checkin-label">
+      <span class="checkin-icon">${icon('check')}</span>
+      <div class="checkin-banner-copy">
+        <h2 id="words-checkin-label">${checkin.existing ? '今日已打卡' : checkin.eligible ? '今日目标已达成' : '今日打卡'}</h2>
+        <p id="words-checkin-status"></p>
       </div>
-      <div class="stats-chart" id="stats-chart" aria-label="近 7 天学习记录"></div>
+      <button type="button" id="words-checkin-btn" class="${checkin.canRefresh || (checkin.eligible && !checkin.existing) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡' : '待达标解锁'}</button>
+    </section>
+    <section class="stats-panel" aria-labelledby="stats-heading">
+      <h2 id="stats-heading">学习统计</h2>
+      <div class="stats-kpis">
+        <div><span>累计学习</span><strong id="stat-days"></strong></div>
+        <div><span>连续学习</span><strong id="stat-streak"></strong></div>
+        <div><span>已掌握</span><strong id="stat-mastered"></strong></div>
+        <a href="#review" class="stats-mistake-link"><span>错题本 ${icon('arrow-right')}</span><strong id="stat-mistakes"></strong></a>
+      </div>
+      <div class="stats-chart-heading">
+        <h3>近 7 天学习记录</h3>
+        <div class="stats-legend" aria-hidden="true"><span class="is-new">新词</span><span class="is-review">复习</span></div>
+      </div>
+      <div class="stats-chart" id="stats-chart" role="img"></div>
       <div class="checkin-history-row" id="checkin-history-row" hidden></div>
     </section>
     <section class="active-book" aria-labelledby="active-book-label"><div><h2 id="active-book-label">当前词库</h2><p id="active-book-name"></p></div>
@@ -680,8 +696,11 @@ function renderWords() {
   element(view, '#stat-streak').textContent = `${stats.streak} 天`;
   element(view, '#stat-mastered').textContent = `${stats.totalMastered} 词`;
   element(view, '#stat-mistakes').textContent = `${progress.mistakes.length} 词`;
+  element(view, '#words-checkin-status').textContent = checkinSubtitle;
   const maxTotal = Math.max(1, ...stats.recentDays.map((item) => item.total));
   const chart = element(view, '#stats-chart');
+  chart.setAttribute('aria-label', `近 7 天学习记录。${stats.recentDays.map(({ label, normal, review }) =>
+    `${label} 新词 ${normal}，复习 ${review}`).join('。')}`);
   for (const item of stats.recentDays) {
     const col = document.createElement('div');
     col.className = 'stats-bar-col';
@@ -694,9 +713,16 @@ function renderWords() {
     const fill = document.createElement('div');
     fill.className = 'stats-bar-fill';
     fill.style.height = `${item.total ? Math.max(8, Math.round((item.total / maxTotal) * 100)) : 0}%`;
+    for (const [kind, count] of [['new', item.normal], ['review', item.review]] as const) {
+      if (!count) continue;
+      const segment = document.createElement('span');
+      segment.className = `is-${kind}`;
+      segment.style.flexGrow = String(count);
+      fill.append(segment);
+    }
     track.append(fill);
     const label = document.createElement('span');
-    label.className = 'stats-bar-label';
+    label.className = item.date === day.date ? 'stats-bar-label is-today' : 'stats-bar-label';
     label.textContent = item.label;
     col.append(value, track, label);
     chart.append(col);
@@ -1545,7 +1571,7 @@ function refreshDailyView() {
   if (!initialized || composing || document.querySelector('dialog[open]')) return;
   const greHub = activeRoute === 'gre';
   const wordsDailyPage = snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage);
-  if ((!greHub && !wordsDailyPage) || dailyProgress(snapshot).date === visibleDate) return;
+  if ((!greHub && !wordsDailyPage && currentPage !== 'home') || dailyProgress(snapshot).date === visibleDate) return;
   if (greHub) greMount?.abort();
   updatePage();
 }
@@ -1702,4 +1728,5 @@ async function initialize() {
   updatePage(!location.hash || location.hash === '#practice');
 }
 
+setupTheme();
 initialize();

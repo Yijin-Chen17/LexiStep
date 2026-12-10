@@ -13,6 +13,8 @@ npm start
 
 `npm start` 会先检查 TypeScript 并构建前端，再启动服务。打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。如果端口已被占用，可在 macOS 或 Linux 上运行 `LEXISTEP_PORT=4174 npm start`，再访问终端显示的地址。浏览器按地址保存进度，日常使用时请保持同一个地址。
 
+顶栏的外观菜单支持浅色、深色和跟随系统。手动选择后，当前浏览器会记住设置。
+
 ### 分开开发前端与 API
 
 在两个终端分别运行以下命令。在 PowerShell 中先运行 `$env:LEXISTEP_ORIGIN = 'http://127.0.0.1:5173'`，再运行 `npm run dev:api`。

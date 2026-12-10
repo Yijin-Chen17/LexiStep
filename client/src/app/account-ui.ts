@@ -271,7 +271,6 @@ export function setupAccountUi({ initial, canMigrate, canMigrateAsync, migrate, 
   for (const accountButton of [button, element<HTMLButtonElement>(document, '#account-mobile')]) accountButton.addEventListener('click', () => {
     if (user) navigate('account-settings'); else openLogin();
   });
-  element(document, '#shared-mobile').addEventListener('click', () => navigate('public-words'));
   element(document, '#close-account').addEventListener('click', () => { if (!busy) dialog.close(); });
   dialog.addEventListener('close', () => { content.replaceChildren(); setStatus(''); });
   dialog.addEventListener('cancel', (event) => { if (busy) event.preventDefault(); });

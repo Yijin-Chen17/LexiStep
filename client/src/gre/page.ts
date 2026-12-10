@@ -54,32 +54,46 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   if (signal.aborted) return;
   const checkin = context.getCheckinInfo?.();
   const goalOptions = checkin ? [...new Set([5, 10, 15, 20, 30, checkin.goal])].sort((a, b) => a - b) : [];
-  view.innerHTML = `<section class="gre-page">
-    <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">${banks.length ? '选择题库开始练习，或从本机导入新的题目。' : '从 PDF 建立题库，或导入已有题包。'}</p></div>
+  const showDemo = !banks.some((bank) => bank.bank_id === sampleBank.bank_id);
+  const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">添加原创演示题库</button>`;
+  view.innerHTML = `<section class="gre-page gre-hub">
+    <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">按题型或章节练习，回看错题与收藏。</p></div>
       <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a></div></header>
-    ${checkin ? `<section class="gre-daily-card" aria-label="今日刷题打卡">
+    ${checkin ? `<section class="gre-daily-card" aria-labelledby="gre-daily-label">
       <div class="gre-daily-info">
-        <div class="gre-daily-title"><strong id="gre-daily-progress"></strong><label class="gre-goal-label">每日目标 <select id="gre-daily-goal" aria-label="每日刷题目标">${goalOptions.map((n) => `<option value="${n}">${n} 题</option>`).join('')}</select></label></div>
-        <progress aria-labelledby="gre-daily-progress"></progress>
+        <h2 id="gre-daily-label">今日刷题</h2>
+        <p class="day-number" id="gre-daily-progress"><strong></strong> <span></span></p>
+        <progress aria-labelledby="gre-daily-label gre-daily-progress"></progress>
       </div>
-      <button type="button" class="gre-checkin-btn" id="gre-hub-checkin"></button>
+      <div class="gre-daily-controls">
+        <label class="gre-goal-label">每日目标 <select id="gre-daily-goal">${goalOptions.map((n) => `<option value="${n}">${n} 题</option>`).join('')}</select></label>
+        <button type="button" class="gre-checkin-btn" id="gre-hub-checkin"></button>
+      </div>
       <div class="checkin-history-row" id="gre-checkin-history" hidden></div>
     </section>` : ''}
     ${accountId ? '<p class="gre-help" id="gre-sync-status" role="status"></p>' : ''}
-    <div class="gre-bank-list" id="gre-banks-list"></div>
+    <section class="gre-bank-section" aria-labelledby="gre-banks-heading">
+      <header class="gre-bank-section-head"><h2 id="gre-banks-heading">我的题库</h2>${banks.length && showDemo ? demoButton('text-button') : ''}</header>
+      <div class="gre-bank-list" id="gre-banks-list">${banks.length ? '' : `<div class="gre-bank-empty">
+        <span class="module-icon"><svg aria-hidden="true"><use href="#i-practice"/></svg></span>
+        <h3>还没有题库</h3><p>导入自己的题目，或用原创演示题熟悉练习流程。</p>
+        ${demoButton('outline-button')}
+      </div>`}</div>
+    </section>
     ${drafts.length ? '<section class="gre-draft-list"><h2>PDF 校对草稿</h2><div class="gre-bank-list" id="gre-drafts-list"></div></section>' : ''}
-    ${banks.some((bank) => bank.bank_id === sampleBank.bank_id) ? '' : '<button type="button" class="text-button" id="gre-demo">添加原创演示题库</button>'}
     <p class="gre-field-error" id="gre-hub-error" role="alert"></p>
   </section>`;
 
   if (checkin) {
-    const count = element(view, '#gre-daily-progress');
+    const count = element(view, '#gre-daily-progress strong');
+    const target = element(view, '#gre-daily-progress span');
     const goal = element<HTMLSelectElement>(view, '#gre-daily-goal');
     const bar = element<HTMLProgressElement>(view, '.gre-daily-card progress');
     const button = element<HTMLButtonElement>(view, '#gre-hub-checkin');
     const history = element(view, '#gre-checkin-history');
     function updateCheckin(info: GreCheckinInfo) {
-      count.textContent = `今日刷题 ${info.answered} / ${info.goal} 题`;
+      count.textContent = String(info.answered);
+      target.textContent = `/ ${info.goal} 题`;
       goal.value = String(info.goal);
       bar.max = info.goal;
       bar.value = Math.min(info.answered, info.goal);
@@ -87,9 +101,9 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       button.classList.toggle('primary-button', ready);
       button.classList.toggle('outline-button', !ready);
       button.disabled = !info.eligible && !info.checkedIn;
-      button.textContent = info.checkedIn && !info.canRefresh ? '✓ 今日已打卡 · 查看证明'
-        : info.canRefresh ? '更新今日证明' : info.eligible ? '★ 立即打卡 · 领取证明'
-        : `再刷 ${Math.max(0, info.goal - info.answered)} 题解锁打卡`;
+      button.textContent = info.checkedIn && !info.canRefresh ? '查看今日证明'
+        : info.canRefresh ? '更新今日证明' : info.eligible ? '立即打卡'
+        : `再刷 ${Math.max(0, info.goal - info.answered)} 题可打卡`;
     }
     updateCheckin(checkin);
     checkin.renderHistory(history);
@@ -105,12 +119,6 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   }
 
   const banksList = element(view, '#gre-banks-list');
-  if (!banks.length) {
-    const empty = document.createElement('p');
-    empty.className = 'gre-help';
-    empty.textContent = '暂无题库，可点击右上角导入 PDF / 题包，或添加下方的原创演示题库。';
-    banksList.append(empty);
-  }
   for (const { bank, practiced, wrong, active } of stats) {
     const row = document.createElement('article');
     row.className = 'gre-bank-row';

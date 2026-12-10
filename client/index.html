@@ -3,10 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#11141b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f7f9">
   <meta name="description" content="LexiStep 英译中单词练习">
   <title>LexiStep · 首页</title>
+  <script>
+    let themePreference;
+    try { themePreference = localStorage.getItem('lexistep.theme'); } catch {}
+    if (themePreference === 'light' || themePreference === 'dark') document.documentElement.dataset.theme = themePreference;
+    else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
+  </script>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='2' y1='2' x2='34' y2='34' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%23254B7C'/%3E%3Cstop offset='1' stop-color='%23162B47'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='36' height='36' rx='10.5' fill='url(%23g)'/%3E%3Crect x='16.5' y='16' width='10.2' height='4.4' rx='2.2' fill='%23fff' fill-opacity='.36'/%3E%3Cpath d='M9.8 9.8C9.8 8.8 10.6 8 11.6 8H13.4C14.4 8 15.2 8.8 15.2 9.8V21.8H25.2C26.2 21.8 27 22.6 27 23.6V25.2C27 26.2 26.2 27 25.2 27H11.8C10.7 27 9.8 26.1 9.8 25V9.8Z' fill='%23fff'/%3E%3Cpath d='M20.9 8.7L25.9 13.7M25.9 8.7L20.9 13.7' stroke='%23F59E0B' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles/app.css">
   <link rel="stylesheet" href="./styles/gre.css">
@@ -25,6 +30,9 @@
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A8.75 8.75 0 0 1 10 3.5 8.75 8.75 0 1 0 20.5 14Z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
     <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
@@ -64,8 +72,11 @@
         <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的 GRE 学习空间</small></span>
       </a>
       <nav class="nav" aria-label="主导航">
-        <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
-        <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
+        <div class="nav-main">
+          <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
+          <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
+          <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
+        </div>
         <div id="module-nav" class="module-nav" hidden>
           <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-book"/></svg>学习</a>
           <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-practice"/></svg>今日检测</a>
@@ -73,9 +84,10 @@
           <a class="nav-link" data-page="review" href="#review"><svg aria-hidden="true"><use href="#i-review"/></svg>错题本<span id="nav-review-count" class="nav-count" hidden></span></a>
           <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
         </div>
-        <a class="nav-link" data-page="gre" href="#gre" aria-label="GRE 刷题"><svg aria-hidden="true"><use href="#i-practice"/></svg>刷题</a>
-        <details class="library-nav" id="my-library-nav"><summary><svg aria-hidden="true"><use href="#i-book"/></svg>我的资料库</summary><div class="library-subnav"><a class="nav-link" data-page="my-words" href="#my-words">单词本</a><a class="nav-link" data-page="my-banks" href="#my-banks">题库</a></div></details>
-        <details class="library-nav" id="public-library-nav"><summary><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料库</summary><div class="library-subnav"><a class="nav-link" data-page="public-words" href="#public-words">单词本</a><a class="nav-link" data-page="public-banks" href="#public-banks">题库</a></div></details>
+        <div class="nav-libraries">
+          <details class="library-nav" id="my-library-nav"><summary><svg aria-hidden="true"><use href="#i-book"/></svg>我的资料库</summary><div class="library-subnav"><a class="nav-link" data-page="my-words" href="#my-words">单词本</a><a class="nav-link" data-page="my-banks" href="#my-banks">题库</a></div></details>
+          <details class="library-nav" id="public-library-nav"><summary><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料库</summary><div class="library-subnav"><a class="nav-link" data-page="public-words" href="#public-words">单词本</a><a class="nav-link" data-page="public-banks" href="#public-banks">题库</a></div></details>
+        </div>
       </nav>
       <div id="admin-nav" class="admin-nav" hidden><p>系统管理</p><a class="nav-link" data-page="admin-users" href="#admin-users"><svg aria-hidden="true"><use href="#i-users"/></svg>用户管理</a><a class="nav-link" data-page="admin-books" href="#admin-books"><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料管理</a></div>
       <div class="sidebar-deck" id="sidebar-deck" hidden>
@@ -96,7 +108,17 @@
         <div class="top-actions">
           <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
           <button id="fullscreen" class="outline-button" type="button" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#i-expand"/></svg><span>全屏</span></button>
-          <button id="shared-mobile" class="outline-button mobile-account" type="button">公共资料</button><button id="account-mobile" class="outline-button account-button mobile-account" type="button" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#i-user"/></svg><span>登录</span></button>
+          <details class="theme-picker" id="theme-picker">
+            <summary class="outline-button icon-button" title="外观设置" aria-label="外观设置"><svg aria-hidden="true"><use href="#i-sun"/></svg></summary>
+            <div class="theme-options">
+              <fieldset><legend>外观</legend>
+                <label><input type="radio" name="theme" value="system" checked>跟随系统</label>
+                <label><input type="radio" name="theme" value="light">浅色</label>
+                <label><input type="radio" name="theme" value="dark">深色</label>
+              </fieldset>
+            </div>
+          </details>
+          <button id="account-mobile" class="outline-button account-button mobile-account" type="button" aria-haspopup="dialog" disabled><svg aria-hidden="true"><use href="#i-user"/></svg><span>登录</span></button>
         </div>
       </header>
       <div class="storage-notice" id="storage-notice" role="status" hidden></div>
