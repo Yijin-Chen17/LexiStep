@@ -314,7 +314,7 @@ export function greStorage(accountId?: string) {
       const current = normalizeSession(raw);
       const questionId = current.queue[current.index];
       if (questionId !== feedback.questionId) throw new Error('当前练习题已变更，请刷新。');
-      if (current.answers?.[questionId]) return current;
+      if (current.answers?.[questionId]) return { session: current, recorded: false };
       const previous = await result<GreAttempt | undefined>(attempts.get(key(bank, questionId)));
       attempts.put({
         questionId,
@@ -342,7 +342,7 @@ export function greStorage(accountId?: string) {
         updatedAt: Date.now(),
       };
       sessions.put(next, key(bank));
-      return next;
+      return { session: next, recorded: true };
     }),
     advance: (bank: string, session: GreSession, elapsedMs?: number) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
       const raw = await result<GreSession | undefined>(sessions.get(key(bank)));

@@ -1,5 +1,4 @@
 import { readBundle } from '../gre/bundle.ts';
-import { createPdfDraft } from '../gre/page.ts';
 import { greStorage } from '../gre/storage.ts';
 import { pushGreBank } from '../gre/sync.ts';
 import { readVocabulary } from '../vocabulary/vocabulary.ts';
@@ -142,6 +141,7 @@ export async function renderShared(content: HTMLElement, user: AccountUser | nul
             if (uploadKind === 'questions-pdf') {
               setStatus('正在打开 PDF…');
               const answerInput = data.get('answerFile');
+              const { createPdfDraft } = await import('../gre/page.ts');
               const created = await createPdfDraft({
                 store,
                 file,

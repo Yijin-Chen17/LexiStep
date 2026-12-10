@@ -10,7 +10,7 @@ import { draftQuestionIssues, makeQuestion, mergeMixedPdfDraft, publishDraft } f
 import type { PDFPageProxy } from 'pdfjs-dist';
 import type { Box, SourceLocation, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
 import { errorMessage, isFiniteNumber } from '../../../../shared/validation.ts';
-import { element } from '../../dom.ts';
+import { downloadBlob, element } from '../../dom.ts';
 import type { DraftDocument, DraftMaterial, DraftQuestion, DraftQuestionType, GreDraft, GreScreenContext } from '../types.ts';
 
 type DraftItem = DraftQuestion | DraftMaterial;
@@ -35,15 +35,6 @@ function isDraftQuestionType(value: string): value is DraftQuestionType {
 }
 
 const parseLabels = (value: string) => value.toUpperCase().split(/[,，、\s]+/).filter(Boolean);
-
-export function downloadZip(blob: Blob, id: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${id}.zip`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 15_000);
-}
 
 function encodeBlobBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -812,7 +803,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
     } else {
       const zip = await writeBundle(result.bank, result.assets, result.report);
       operationSignal.throwIfAborted();
-      downloadZip(zip, result.bank.bank_id);
+      downloadBlob(zip, `${result.bank.bank_id}.zip`);
       show(`已导出 ${result.report.ready} 题。${result.report.excluded.length ? `报告列出 ${result.report.excluded.length} 道未发布的题。` : ''}`);
     }
   }));

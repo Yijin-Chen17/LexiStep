@@ -87,6 +87,12 @@ export function validatePlan(value: unknown): StudyPlan | null {
   }
 }
 
+function isStudyDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export function parseSnapshot(raw: string | null): StudySnapshot {
   if (raw === null) return createSnapshot();
   const snapshot: unknown = JSON.parse(raw);
@@ -111,7 +117,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
   const historyEntries = isRecord(snapshot.history)
     ? Object.entries(snapshot.history)
       .filter((entry): entry is [string, { normal: number; review: number }] =>
-        /^\d{4}-\d{2}-\d{2}$/.test(entry[0]) && isRecord(entry[1]) &&
+        isStudyDate(entry[0]) && isRecord(entry[1]) &&
         isSafeInteger(entry[1].normal) && entry[1].normal >= 0 &&
         isSafeInteger(entry[1].review) && entry[1].review >= 0 &&
         (entry[1].normal > 0 || entry[1].review > 0))
@@ -122,7 +128,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
   const greGoal = isInteger(snapshot.greGoal) && snapshot.greGoal >= 1 && snapshot.greGoal <= PLAN_LIMITS.greGoal
     ? snapshot.greGoal : undefined;
   const gd = snapshot.greDaily;
-  const greDaily = isRecord(gd) && typeof gd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(gd.date) &&
+  const greDaily = isRecord(gd) && isStudyDate(gd.date) &&
     isSafeInteger(gd.answered) && gd.answered >= 0 &&
     isSafeInteger(gd.correct) && gd.correct >= 0 && gd.correct <= gd.answered &&
     isSafeInteger(gd.durationMs) && gd.durationMs >= 0 &&
@@ -138,7 +144,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     ? Object.entries(snapshot.checkins)
       .filter((entry): entry is [string, DailyCheckin] => {
         const [date, item] = entry;
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isRecord(item) || item.date !== date ||
+        if (!isStudyDate(date) || !isRecord(item) || item.date !== date ||
             typeof item.checkedAt !== 'string' || item.checkedAt.length > 40 ||
             typeof item.badge !== 'string' || item.badge.length > 80 ||
             !isInteger(item.streak) || item.streak < 1 ||
@@ -148,10 +154,10 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
         return isSafeInteger(item.vocab.normal) && item.vocab.normal >= 0 &&
           isSafeInteger(item.vocab.review) && item.vocab.review >= 0 &&
           isSafeInteger(item.vocab.quizTotal) && item.vocab.quizTotal >= 0 &&
-          isSafeInteger(item.vocab.quizCorrect) && item.vocab.quizCorrect >= 0 &&
+          isSafeInteger(item.vocab.quizCorrect) && item.vocab.quizCorrect >= 0 && item.vocab.quizCorrect <= item.vocab.quizTotal &&
           Array.isArray(item.vocab.sampleTerms) &&
           isSafeInteger(item.gre.answered) && item.gre.answered >= 0 &&
-          isSafeInteger(item.gre.correct) && item.gre.correct >= 0 &&
+          isSafeInteger(item.gre.correct) && item.gre.correct >= 0 && item.gre.correct <= item.gre.answered &&
           isSafeInteger(item.gre.durationMs) && item.gre.durationMs >= 0 &&
           Array.isArray(item.gre.banks);
       })

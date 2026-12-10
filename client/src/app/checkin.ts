@@ -1,6 +1,7 @@
 import { PLAN_DEFAULTS } from '../../../shared/study-snapshot.ts';
 import type { DailyCheckin, GreDailyStats, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isRecord } from '../../../shared/validation.ts';
+import { downloadBlob, element } from '../dom.ts';
 import { studyDay } from '../vocabulary/review.ts';
 import { dailyProgress } from '../vocabulary/study.ts';
 import type { VocabularyWord } from '../vocabulary/vocabulary.ts';
@@ -15,14 +16,13 @@ const DAILY_QUOTES: readonly { en: string; zh: string; word: string }[] = [
   { en: 'Eloquence is built one deliberate repetition at a time.', zh: '精准的表达力，源于一次次有意识的复现。', word: 'eloquence · 雄辩' },
 ];
 
-export function todayGreDaily(snapshot: StudySnapshot, now = Date.now()): GreDailyStats {
-  const date = dailyProgress(snapshot, now).date;
+function greDailyForDate(snapshot: StudySnapshot, date: string): GreDailyStats {
   const saved = snapshot.greDaily;
   return saved?.date === date ? saved : { date, answered: 0, correct: 0, durationMs: 0, banks: [] };
 }
 
 export function recordGreDaily(snapshot: StudySnapshot, entry: { bankTitle: string; correct: boolean; durationMs: number }, now = Date.now()): GreDailyStats {
-  const current = todayGreDaily(snapshot, now);
+  const current = greDailyForDate(snapshot, dailyProgress(snapshot, now).date);
   const banks = current.banks.includes(entry.bankTitle)
     ? current.banks
     : [...current.banks, entry.bankTitle].slice(0, 20);
@@ -39,15 +39,13 @@ export function recordGreDaily(snapshot: StudySnapshot, entry: { bankTitle: stri
 
 export function checkinStreak(checkins: Readonly<Record<string, DailyCheckin>> | undefined, date: string) {
   if (!checkins) return 1;
-  const days = new Set(Object.keys(checkins));
-  days.add(date);
-  let cursor = studyDay(date);
-  let streak = 0;
-  while (days.has(new Date(cursor * 86_400_000).toISOString().slice(0, 10))) {
+  let cursor = studyDay(date) - 1;
+  let streak = 1;
+  while (Number.isFinite(cursor) && Object.hasOwn(checkins, new Date(cursor * 86_400_000).toISOString().slice(0, 10))) {
     streak += 1;
     cursor -= 1;
   }
-  return Math.max(1, streak);
+  return streak;
 }
 
 export function resolveDailyBadge(checkin: Pick<DailyCheckin, 'modes' | 'streak' | 'vocab' | 'gre'>) {
@@ -91,7 +89,7 @@ function formatDurationText(ms: number) {
 
 export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number, learnedTodayTerms: readonly VocabularyWord[], now = Date.now()) {
   const day = dailyProgress(snapshot, now);
-  const gre = todayGreDaily(snapshot, now);
+  const gre = greDailyForDate(snapshot, day.date);
   const greGoal = snapshot.greGoal ?? PLAN_DEFAULTS.greGoal;
   const vocabDone = !!snapshot.plan && day.normal >= snapshot.plan.newWords &&
     (dueReviewsCount === 0 || day.review >= snapshot.plan.reviews);
@@ -106,13 +104,11 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const quizCorrect = quizResults.filter(Boolean).length;
 
   const modes: ('vocab' | 'gre')[] = [];
-  if (vocabDone) modes.push('vocab');
-  if (greDone) modes.push('gre');
-  if (!modes.length && existing) modes.push(...existing.modes);
+  if (vocabDone || existing?.modes.includes('vocab')) modes.push('vocab');
+  if (greDone || existing?.modes.includes('gre')) modes.push('gre');
 
-  const canRefresh = !!existing && eligible && (
-    (vocabDone && !existing.modes.includes('vocab')) ||
-    (greDone && !existing.modes.includes('gre')) ||
+  const canRefresh = !!existing && (
+    modes.length > existing.modes.length ||
     gre.answered > existing.gre.answered ||
     day.normal > existing.vocab.normal ||
     day.review > existing.vocab.review ||
@@ -126,9 +122,19 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
     });
     const finalSample = sampleTerms.length ? sampleTerms : (existing?.vocab.sampleTerms ?? []);
     const streak = existing?.streak ?? checkinStreak(snapshot.checkins, day.date);
-    const vocab = { normal: day.normal, review: day.review, quizTotal, quizCorrect, sampleTerms: finalSample };
-    const greStats = { answered: gre.answered, correct: gre.correct, durationMs: gre.durationMs, banks: gre.banks };
-    const draft = { modes: modes.length ? modes : (['vocab'] as ('vocab' | 'gre')[]), streak, vocab, gre: greStats };
+    const savedVocab = existing?.vocab;
+    const useSavedQuiz = savedVocab && savedVocab.quizTotal >= quizTotal;
+    const vocab = {
+      normal: Math.max(day.normal, savedVocab?.normal ?? 0),
+      review: Math.max(day.review, savedVocab?.review ?? 0),
+      quizTotal: useSavedQuiz ? savedVocab.quizTotal : quizTotal,
+      quizCorrect: useSavedQuiz ? savedVocab.quizCorrect : quizCorrect,
+      sampleTerms: finalSample,
+    };
+    const greStats = existing && existing.gre.answered >= gre.answered ? existing.gre : {
+      answered: gre.answered, correct: gre.correct, durationMs: gre.durationMs, banks: gre.banks,
+    };
+    const draft = { modes, streak, vocab, gre: greStats };
     return {
       date: day.date,
       checkedAt: new Date(now).toISOString(),
@@ -187,7 +193,7 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
 
   ctx.fillStyle = '#EDF0F5';
   ctx.font = '700 38px Inter, PingFang SC, sans-serif';
-  ctx.fillText('今日学习完成证明', 84, 156);
+  ctx.fillText('学习完成证明', 84, 156);
 
   ctx.fillStyle = '#A3ACBE';
   ctx.font = '500 18px Inter, PingFang SC, sans-serif';
@@ -286,14 +292,29 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
   ctx.fillText(quote.zh, 112, 634);
 
   canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `lexistep-checkin-${checkin.date}.png`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 15_000);
+    if (blob) downloadBlob(blob, `lexistep-checkin-${checkin.date}.png`);
   }, 'image/png');
+}
+
+export function renderCheckinHistory(row: HTMLElement, checkins: StudySnapshot['checkins'], open: (record: DailyCheckin) => void) {
+  const recent = Object.values(checkins ?? {}).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
+  row.hidden = !recent.length;
+  row.replaceChildren();
+  if (!recent.length) return;
+  const label = document.createElement('span');
+  label.className = 'checkin-history-label';
+  label.textContent = '近期打卡证明';
+  row.append(label);
+  for (const item of recent) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'checkin-history-pill';
+    button.textContent = `✓ ${item.date.slice(5)}`;
+    button.title = `${item.date} · ${item.badge}`;
+    button.setAttribute('aria-label', `查看 ${item.date} 的学习证明`);
+    button.addEventListener('click', () => open(item));
+    row.append(button);
+  }
 }
 
 export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
@@ -311,8 +332,8 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       <div class="checkin-cert-top">
         <div>
           <span class="checkin-eyebrow">LEXISTEP · DAILY COMPLETION PROOF</span>
-          <h2 id="checkin-cert-title">今日学习完成证明</h2>
-          <p class="checkin-meta">${checkin.date} · ${userLabel.replace(/[<>&]/g, '')} · 编号 ${certId}</p>
+          <h2 id="checkin-cert-title">学习完成证明</h2>
+          <p class="checkin-meta"></p>
         </div>
         <div class="checkin-seal" aria-hidden="true">
           <span>LEXISTEP</span>
@@ -323,7 +344,7 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
 
       <div class="checkin-badge-row">
         <span class="checkin-streak-pill">★ 连续打卡 ${checkin.streak} 天</span>
-        <span class="checkin-rank-pill">${checkin.badge}</span>
+        <span class="checkin-rank-pill"></span>
         ${checkin.modes.includes('vocab') ? '<span class="checkin-mode-pill">✓ 背单词计划达成</span>' : ''}
         ${checkin.modes.includes('gre') ? '<span class="checkin-mode-pill">✓ 刷题计划达成</span>' : ''}
       </div>
@@ -359,6 +380,9 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       </div>
     </div>
   `;
+
+  element(dialog, '.checkin-meta').textContent = `${checkin.date} · ${userLabel} · 编号 ${certId}`;
+  element(dialog, '.checkin-rank-pill').textContent = checkin.badge;
 
   const wordsWrap = dialog.querySelector('#checkin-words');
   if (wordsWrap) {

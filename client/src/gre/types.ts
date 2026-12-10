@@ -9,6 +9,7 @@ export interface GreCheckinInfo {
   canRefresh: boolean;
   onSetGoal: (goal: number) => void;
   onCheckin: () => void;
+  renderHistory: (row: HTMLElement) => void;
 }
 
 export interface GreScreenContext {

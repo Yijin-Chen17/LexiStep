@@ -348,3 +348,59 @@ test('evaluates daily check-in eligibility, streaks, and snapshot validation', (
   assert.equal(snapshot.greDaily?.date, '2026-12-02');
   assert.equal(snapshot.greDaily?.answered, 1);
 });
+
+test('preserves earned check-in modes and recorded results when daily goals change', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const date = '2026-12-01';
+  const snapshot = createSnapshot();
+  snapshot.plan = validatePlan({ newWords: 1, reviews: 0, mode: 'text', timeZone: 'UTC' });
+  snapshot.daily = { date, normal: 1, review: 0 };
+  snapshot.quiz = { date, round: { results: [true] } };
+  snapshot.greGoal = 1;
+  const attempt = { bankTitle: 'GRE', correct: true, durationMs: 1200 };
+  recordGreDaily(snapshot, attempt, now);
+  const initial = evaluateCheckin(snapshot, 0, gre.words, now).buildCheckin();
+  snapshot.checkins = { [date]: initial };
+  assert.deepEqual(initial.modes, ['vocab', 'gre']);
+
+  snapshot.plan.newWords = 2;
+  snapshot.greGoal = 5;
+  snapshot.quiz = null;
+  assert.equal(evaluateCheckin(snapshot, 0, [], now).canRefresh, false);
+  recordGreDaily(snapshot, { ...attempt, correct: false }, now);
+  const state = evaluateCheckin(snapshot, 0, [], now);
+  assert.equal(state.eligible, false);
+  assert.equal(state.canRefresh, true);
+  const updated = state.buildCheckin();
+  assert.deepEqual(updated.modes, ['vocab', 'gre']);
+  assert.deepEqual(updated.vocab, initial.vocab);
+  assert.equal(updated.gre.answered, 2);
+  assert.equal(updated.gre.correct, 1);
+  assert.equal(updated.streak, initial.streak);
+
+  snapshot.checkins[date] = updated;
+  snapshot.greDaily = null;
+  snapshot.daily = { ...snapshot.daily, normal: 2 };
+  const later = evaluateCheckin(snapshot, 0, [], now).buildCheckin();
+  assert.deepEqual(later.modes, ['vocab', 'gre']);
+  assert.deepEqual(later.gre, updated.gre);
+});
+
+test('rejects impossible check-in dates and correct counts beyond the total', () => {
+  const now = Date.parse('2028-02-29T12:00:00Z');
+  const snapshot = createSnapshot();
+  snapshot.plan = validatePlan({ newWords: 1, reviews: 0, mode: 'text', timeZone: 'UTC' });
+  snapshot.greGoal = 1;
+  recordGreDaily(snapshot, { bankTitle: 'GRE', correct: true, durationMs: 1200 }, now);
+  const valid = evaluateCheckin(snapshot, 0, [], now).buildCheckin();
+  snapshot.checkins = {
+    [valid.date]: valid,
+    '2028-02-30': { ...valid, date: '2028-02-30' },
+    '2028-03-01': { ...valid, date: '2028-03-01', gre: { ...valid.gre, correct: 2 } },
+    '2028-03-02': { ...valid, date: '2028-03-02', vocab: { ...valid.vocab, quizCorrect: 1 } },
+  };
+  snapshot.greDaily.date = '2028-02-30';
+  const restored = parseSnapshot(JSON.stringify(snapshot));
+  assert.deepEqual(restored.checkins, { [valid.date]: valid });
+  assert.equal(restored.greDaily, undefined);
+});

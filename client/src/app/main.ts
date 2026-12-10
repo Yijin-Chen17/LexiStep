@@ -8,17 +8,17 @@ import { accountRequest, AccountRequestError, setupAccountUi } from './account-u
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
 import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
 import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
-import { greRouteInfo, mountGre } from '../gre/page.ts';
+import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
-import { evaluateCheckin, recordGreDaily, showCheckinModal } from './checkin.ts';
+import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
 
-import type { AnswerMode, StudySnapshot } from '../../../shared/study-snapshot.ts';
+import type { AnswerMode, DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { errorMessage, isRecord } from '../../../shared/validation.ts';
 import type { StudyRound, VocabularyProgress, WordFeedback } from '../vocabulary/study.ts';
 import type { VocabularyDeck, VocabularyWord } from '../vocabulary/vocabulary.ts';
 import type { AccountUser } from './account-ui.ts';
-import { element } from '../dom.ts';
+import { downloadBlob, element } from '../dom.ts';
 
 function hasKey<T extends object>(value: T, key: string | undefined): key is Extract<keyof T, string> {
   return key !== undefined && Object.hasOwn(value, key);
@@ -198,12 +198,7 @@ function csvCell(value: string) {
 function downloadVocabularyCsv(filename: string, words: readonly VocabularyWord[]) {
   const lines = ['word,definition', ...words.map((word) => `${csvCell(word.term)},${csvCell(word.lines.join('\n'))}`)];
   const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 15_000);
+  downloadBlob(blob, filename);
 }
 
 function dateFromStudyDay(day: number) {
@@ -245,11 +240,11 @@ function studyStatsSummary(now = Date.now()) {
   return { studyDays: activeDates.size, streak, totalMastered, recentDays };
 }
 
-function currentCheckinState(now = Date.now()) {
+function currentCheckinState(includeSamples = false, now = Date.now()) {
   const day = dailyProgress(snapshot, now);
   const today = studyDay(day.date);
   const due = snapshot.plan ? reviewLoad(snapshot.decks, today).due : 0;
-  const learned = [...quizTerms(day.date).values()];
+  const learned = includeSamples ? [...quizTerms(day.date).values()] : [];
   return evaluateCheckin(snapshot, due, learned, now);
 }
 
@@ -257,17 +252,24 @@ function userDisplayLabel() {
   return account?.nickname || account?.username || '学习者';
 }
 
+function openCheckin(record: DailyCheckin) {
+  showCheckinModal(record, userDisplayLabel());
+}
+
 function performCheckin() {
-  const state = currentCheckinState();
+  const state = currentCheckinState(true);
   if (!state.eligible && !state.existing) return;
   let record = state.existing;
   if (!record || state.canRefresh) {
     record = state.buildCheckin();
     snapshot.checkins = { ...(snapshot.checkins ?? {}), [state.date]: record };
     void persist();
-    if (currentPage === 'words') renderWords();
+    if (currentPage === 'words') {
+      renderWords();
+      element(view, '#words-checkin-btn').focus({ preventScroll: true });
+    }
   }
-  if (record) showCheckinModal(record, userDisplayLabel());
+  if (record) openCheckin(record);
 }
 
 function prepareReviewHistory() {
@@ -358,33 +360,37 @@ function updatePage(focusAnswer = false) {
     if (link.dataset.page === (setup ? 'words' : page)) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  visibleDate = snapshot.plan ? dailyProgress(snapshot).date : '';
+  visibleDate = dailyProgress(snapshot).date;
   if (gre) {
     const { signal } = greMount = new AbortController();
     view.innerHTML = '<p class="loading" role="status">正在打开 GRE 刷题…</p>';
-    void mountGre(view, route, {
-      accountId: account?.id,
-      navigate,
-      signal,
-      onGreAttempt(info) {
-        recordGreDaily(snapshot, info);
-        void persist();
-      },
-      getCheckinInfo() {
-        const state = currentCheckinState();
-        return {
-          answered: state.gre.answered,
-          goal: state.greGoal,
-          eligible: state.eligible,
-          checkedIn: !!state.existing,
-          canRefresh: state.canRefresh,
-          onSetGoal(goal) {
-            snapshot.greGoal = Math.max(1, Math.min(PLAN_LIMITS.greGoal, Math.round(goal) || PLAN_DEFAULTS.greGoal));
-            void persist();
-          },
-          onCheckin: performCheckin,
-        };
-      },
+    void import('../gre/page.ts').then(({ mountGre }) => {
+      signal.throwIfAborted();
+      return mountGre(view, route, {
+        accountId: account?.id,
+        navigate,
+        signal,
+        onGreAttempt(info) {
+          recordGreDaily(snapshot, info);
+          void persist();
+        },
+        getCheckinInfo() {
+          const state = currentCheckinState();
+          return {
+            answered: state.gre.answered,
+            goal: state.greGoal,
+            eligible: state.eligible,
+            checkedIn: !!state.existing,
+            canRefresh: state.canRefresh,
+            onSetGoal(goal) {
+              snapshot.greGoal = Math.max(1, Math.min(PLAN_LIMITS.greGoal, Math.round(goal) || PLAN_DEFAULTS.greGoal));
+              void persist();
+            },
+            onCheckin: performCheckin,
+            renderHistory: (row) => renderCheckinHistory(row, snapshot.checkins, openCheckin),
+          };
+        },
+      });
     }).catch((error) => {
       if (signal.aborted) return;
       view.innerHTML = '<div class="loading" role="alert"><p></p><a class="outline-button" href="#gre">返回 GRE 题库</a></div>';
@@ -614,7 +620,7 @@ function renderWords() {
         <p>${checkinSubtitle}</p>
       </div>
       <div class="gre-actions">
-        <button type="button" id="words-checkin-btn" class="${checkin.eligible && (!checkin.existing || checkin.canRefresh) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡 · 领取证明' : '待达标解锁'}</button>
+        <button type="button" id="words-checkin-btn" class="${checkin.canRefresh || (checkin.eligible && !checkin.existing) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡 · 领取证明' : '待达标解锁'}</button>
       </div>
     </section>
     <div class="day-grid">
@@ -696,24 +702,7 @@ function renderWords() {
     chart.append(col);
   }
   element(view, '#words-checkin-btn').addEventListener('click', performCheckin);
-  const recentCheckins = Object.values(snapshot.checkins ?? {}).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 7);
-  if (recentCheckins.length) {
-    const row = element(view, '#checkin-history-row');
-    row.hidden = false;
-    const label = document.createElement('span');
-    label.className = 'checkin-history-label';
-    label.textContent = '近期打卡证明：';
-    row.append(label);
-    for (const item of recentCheckins) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'checkin-history-pill';
-      btn.textContent = `✓ ${item.date.slice(5)}`;
-      btn.title = `${item.date} · ${item.badge}`;
-      btn.addEventListener('click', () => showCheckinModal(item, userDisplayLabel()));
-      row.append(btn);
-    }
-  }
+  renderCheckinHistory(element(view, '#checkin-history-row'), snapshot.checkins, openCheckin);
   element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${learnedCount} / ${deck.eligible.length} 个词`;
 
   const activePlan = plan;
@@ -1553,8 +1542,12 @@ window.addEventListener('popstate', () => { activeRoute = typeof history.state?.
 window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(1) || 'home'; history.replaceState({ route: activeRoute }, '', location.pathname + location.search); updatePage(activeRoute === 'practice'); });
 
 function refreshDailyView() {
-  if (snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage) && !composing &&
-      !document.querySelector('dialog[open]') && dailyProgress(snapshot).date !== visibleDate) updatePage();
+  if (!initialized || composing || document.querySelector('dialog[open]')) return;
+  const greHub = activeRoute === 'gre';
+  const wordsDailyPage = snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage);
+  if ((!greHub && !wordsDailyPage) || dailyProgress(snapshot).date === visibleDate) return;
+  if (greHub) greMount?.abort();
+  updatePage();
 }
 
 window.addEventListener('focus', refreshDailyView);
@@ -1570,6 +1563,7 @@ window.addEventListener('storage', (event) => {
     lastSaved = raw;
     activateDeck(snapshot.activeDeck);
     updateStorageNotice();
+    if (activeRoute === 'gre') greMount?.abort();
     updatePage();
     announce('已同步另一窗口保存的进度。');
   } catch {

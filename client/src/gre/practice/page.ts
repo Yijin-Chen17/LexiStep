@@ -1,5 +1,5 @@
 import { COMPARISON_LABELS, gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
-import { formatDuration } from '../page.ts';
+import { formatDuration } from '../format.ts';
 import { normalizeSession } from '../storage.ts';
 import { pushGreProgress } from '../sync.ts';
 
@@ -455,9 +455,9 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
           const submitted = selected();
           const correct = gradeQuestion(question, submitted);
           const durationMs = Math.round(questionTimers.get(question.id) ?? 0);
-          const alreadyAnswered = !!answers[question.id];
-          session = await store.submit(bank.bank_id, session, { questionId: question.id, submitted, correct, durationMs }, sessionElapsedMs);
-          if (!alreadyAnswered) onGreAttempt?.({ bankTitle: bank.title, correct, durationMs });
+          const result = await store.submit(bank.bank_id, session, { questionId: question.id, submitted, correct, durationMs }, sessionElapsedMs);
+          session = result.session;
+          if (result.recorded) onGreAttempt?.({ bankTitle: bank.title, correct, durationMs });
           syncProgressRemote();
           await render();
         });

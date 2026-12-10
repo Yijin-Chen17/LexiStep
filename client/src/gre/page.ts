@@ -1,42 +1,22 @@
 import { QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
 import { readBundle, writeBundle } from './bundle.ts';
 import { randomGreId } from './crypto.ts';
-import { downloadZip, mountEditor } from './editor/page.ts';
-import { openPdf } from './importer/pdf.ts';
-import { mountPractice } from './practice/page.ts';
+import { formatDuration } from './format.ts';
+import { bankRoute, draftRoute, practiceRoute } from './routes.ts';
 import { sampleBank } from './sample.ts';
 import { greStorage, normalizeSession } from './storage.ts';
 import { pushGreBank, pushGreDeleteBank, pushGreProgress, syncGreAccount } from './sync.ts';
 
 import type { GreBank } from '../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../shared/validation.ts';
-import { element } from '../dom.ts';
-import type { DraftDocument, GreAttempt, GreMode, GreScreenContext } from './types.ts';
+import { downloadBlob, element } from '../dom.ts';
+import type { DraftDocument, GreAttempt, GreCheckinInfo, GreMode, GreScreenContext } from './types.ts';
 import type { GreStorage } from './storage.ts';
 
-const idPattern = '[a-zA-Z0-9_-]{1,96}';
-const bankRoute = new RegExp(`^gre/bank/(${idPattern})$`);
-const draftRoute = new RegExp(`^gre/draft/(${idPattern})$`);
-const practiceRoute = new RegExp(`^gre/practice/(${idPattern})/(${idPattern})$`);
 const modes = new Set<string>(['resume', 'all', 'verbal', 'quant', 'wrong', 'starred', ...Object.keys(QUESTION_TYPES)]);
 
 function isGreMode(mode: string): mode is GreMode {
   return modes.has(mode);
-}
-
-export function greRouteInfo(route: string) {
-  const [path] = route.split('?', 2);
-  if (path !== 'gre' && !path.startsWith('gre/')) return null;
-  const practice = practiceRoute.exec(path);
-  return { practice: !!practice, back: practice ? `#gre/bank/${practice[1]}` : '#gre' };
-}
-
-export function formatDuration(ms?: number) {
-  if (!ms || ms < 0) return '00:00';
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
 function link(label: string, hash: string, className = 'outline-button') {
@@ -79,10 +59,11 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a></div></header>
     ${checkin ? `<section class="gre-daily-card" aria-label="今日刷题打卡">
       <div class="gre-daily-info">
-        <div class="gre-daily-title"><strong>今日刷题 ${checkin.answered} / ${checkin.goal} 题</strong><label class="gre-goal-label">每日目标 <select id="gre-daily-goal" aria-label="每日刷题目标">${goalOptions.map((n) => `<option value="${n}"${n === checkin.goal ? ' selected' : ''}>${n} 题</option>`).join('')}</select></label></div>
-        <progress max="${checkin.goal}" value="${Math.min(checkin.answered, checkin.goal)}"></progress>
+        <div class="gre-daily-title"><strong id="gre-daily-progress"></strong><label class="gre-goal-label">每日目标 <select id="gre-daily-goal" aria-label="每日刷题目标">${goalOptions.map((n) => `<option value="${n}">${n} 题</option>`).join('')}</select></label></div>
+        <progress aria-labelledby="gre-daily-progress"></progress>
       </div>
-      <button type="button" class="${checkin.eligible && (!checkin.checkedIn || checkin.canRefresh) ? 'primary-button' : 'outline-button'} gre-checkin-btn" id="gre-hub-checkin" ${checkin.eligible || checkin.checkedIn ? '' : 'disabled'}>${checkin.checkedIn && !checkin.canRefresh ? '✓ 今日已打卡 · 查看证明' : checkin.canRefresh ? '更新今日证明' : checkin.eligible ? '★ 立即打卡 · 领取证明' : `再刷 ${Math.max(0, checkin.goal - checkin.answered)} 题解锁打卡`}</button>
+      <button type="button" class="gre-checkin-btn" id="gre-hub-checkin"></button>
+      <div class="checkin-history-row" id="gre-checkin-history" hidden></div>
     </section>` : ''}
     ${accountId ? '<p class="gre-help" id="gre-sync-status" role="status"></p>' : ''}
     <div class="gre-bank-list" id="gre-banks-list"></div>
@@ -92,13 +73,34 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   </section>`;
 
   if (checkin) {
-    view.querySelector<HTMLSelectElement>('#gre-daily-goal')?.addEventListener('change', (event) => {
-      checkin.onSetGoal(Number((event.target as HTMLSelectElement).value));
-      void hub(view, context);
+    const count = element(view, '#gre-daily-progress');
+    const goal = element<HTMLSelectElement>(view, '#gre-daily-goal');
+    const bar = element<HTMLProgressElement>(view, '.gre-daily-card progress');
+    const button = element<HTMLButtonElement>(view, '#gre-hub-checkin');
+    const history = element(view, '#gre-checkin-history');
+    function updateCheckin(info: GreCheckinInfo) {
+      count.textContent = `今日刷题 ${info.answered} / ${info.goal} 题`;
+      goal.value = String(info.goal);
+      bar.max = info.goal;
+      bar.value = Math.min(info.answered, info.goal);
+      const ready = info.canRefresh || (info.eligible && !info.checkedIn);
+      button.classList.toggle('primary-button', ready);
+      button.classList.toggle('outline-button', !ready);
+      button.disabled = !info.eligible && !info.checkedIn;
+      button.textContent = info.checkedIn && !info.canRefresh ? '✓ 今日已打卡 · 查看证明'
+        : info.canRefresh ? '更新今日证明' : info.eligible ? '★ 立即打卡 · 领取证明'
+        : `再刷 ${Math.max(0, info.goal - info.answered)} 题解锁打卡`;
+    }
+    updateCheckin(checkin);
+    checkin.renderHistory(history);
+    goal.addEventListener('change', () => {
+      checkin.onSetGoal(Number(goal.value));
+      updateCheckin(context.getCheckinInfo?.() ?? checkin);
     });
-    view.querySelector('#gre-hub-checkin')?.addEventListener('click', () => {
+    button.addEventListener('click', () => {
       checkin.onCheckin();
-      void hub(view, context);
+      updateCheckin(context.getCheckinInfo?.() ?? checkin);
+      checkin.renderHistory(history);
     });
   }
 
@@ -226,6 +228,8 @@ export async function createPdfDraft({ store, file, answerFile, title, autoScan,
   target?: 'private' | 'shared';
   signal?: AbortSignal;
 }) {
+  const { openPdf } = await import('./importer/pdf.ts');
+  signal?.throwIfAborted();
   const documents: DraftDocument[] = [];
   const blobs = new Map<string, Blob>();
   for (const [input, role] of [[file, 'questions'], [answerFile ?? null, 'answers']] as const) {
@@ -530,7 +534,9 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     try {
       const assets = await store.assetsForBank(bank.bank_id);
       signal.throwIfAborted();
-      downloadZip(await writeBundle(bank, assets), bank.bank_id);
+      const zip = await writeBundle(bank, assets);
+      signal.throwIfAborted();
+      downloadBlob(zip, `${bank.bank_id}.zip`);
     } catch (cause) { if (!signal.aborted) error.textContent = errorMessage(cause); }
     finally { exportButton.disabled = false; }
   });
@@ -646,7 +652,9 @@ export async function mountGre(view: HTMLElement, route: string, { accountId, na
     const draft = await context.store.draft(draftMatch[1]);
     if (signal.aborted) return;
     if (!draft) throw new Error('此浏览器没有该账号的 PDF 草稿。');
-    return mountEditor(view, { ...context, draft });
+    const { mountEditor } = await import('./editor/page.ts');
+    if (!signal.aborted) return mountEditor(view, { ...context, draft });
+    return;
   }
   const bankId = (bankMatch ?? practiceMatch)?.[1];
   if (bankId) {
@@ -656,7 +664,9 @@ export async function mountGre(view: HTMLElement, route: string, { accountId, na
     if (bankMatch) return bankPage(view, { ...context, bank });
     const mode = practiceMatch?.[2];
     if (!mode || !isGreMode(mode)) throw new Error('未知的练习方式。');
-    return mountPractice(view, { ...context, bank, mode, params });
+    const { mountPractice } = await import('./practice/page.ts');
+    if (!signal.aborted) return mountPractice(view, { ...context, bank, mode, params });
+    return;
   }
   return hub(view, context);
 }
