@@ -1010,7 +1010,7 @@ function renderPractice(focusAnswer = false) {
 function setPromptTitle(word: VocabularyWord) {
   const title = element(view, '#word');
   title.textContent = word.term;
-  title.style.setProperty('--word-size', `${Math.min(8, 110 / Math.max(1, word.term.length))}vw`);
+  title.style.setProperty('--word-length', String(Math.max(1, word.term.length)));
 }
 
 function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlow, status: string, candidates: VocabularyWord[], focusAnswer: boolean) {
