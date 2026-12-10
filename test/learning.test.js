@@ -114,6 +114,20 @@ test('retains a completed test attempt and only appends newly learned words afte
   assert.deepEqual(openDailyQuiz(stored, terms, now + 86_400_000).results, []);
 });
 
+test('restores a revealed daily quiz answer and counts it wrong exactly once', () => {
+  const { snapshot } = setup();
+  const terms = new Map([[words[0].id, words[0]]]);
+  const quiz = openDailyQuiz(snapshot, terms, now);
+  quiz.feedback = { source: 'shown', automatic: false, manual: null, selected: null };
+
+  const restored = openDailyQuiz(parseSnapshot(JSON.stringify(snapshot)), terms, now);
+  assert.deepEqual(restored.feedback, quiz.feedback);
+  assert.equal(restored.input, '');
+  assert.equal(settleQuiz(restored), true);
+  assert.deepEqual(restored.results, [false]);
+  assert.equal(settleQuiz(restored), false);
+});
+
 test('refills a rolling pool after out-of-order mastery and restores it without duplicates', () => {
   const many = readVocabulary(Array.from({ length: 16 }, (_, i) => `word${String.fromCharCode(97 + i)},释义${i}`).join('\n'));
   const large = { id: 'gre', name: 'Large', words: many, eligible: many, byId: new Map(many.map((word) => [word.id, word])) };

@@ -1066,8 +1066,8 @@ function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlo
 }
 
 function renderPracticeOptions(round: StudyRound, flow: WordFlow) {
-  if (flow === 'quiz' && round.feedback) return '';
-  const canSpeak = 'speechSynthesis' in window;
+  const canSpeak = flow !== 'quiz' && 'speechSynthesis' in window;
+  if (round.feedback && !canSpeak) return '';
   return `<footer class="practice-footer"><details class="practice-options">
     <summary>练习选项</summary>
     <div class="practice-options-panel">
@@ -1075,9 +1075,8 @@ function renderPracticeOptions(round: StudyRound, flow: WordFlow) {
         <button type="button" data-mode="text" aria-pressed="${round.mode === 'text'}">${icon('practice')}中文输入</button>
         <button type="button" data-mode="choice" aria-pressed="${round.mode === 'choice'}">${icon('grid')}选择释义</button>
       </div>`}
-      ${flow !== 'quiz' && (!round.feedback || canSpeak) ? `<div class="practice-option-actions">
-        ${canSpeak ? `<button type="button" data-action="speak">${icon('volume')}播放发音</button>` : ''}
-        ${round.feedback ? '' : `<button type="button" data-action="show">${icon('eye')}查看答案</button>`}
+      ${canSpeak ? `<div class="practice-option-actions">
+        <button type="button" data-action="speak">${icon('volume')}播放发音</button>
       </div>` : ''}
     </div>
   </details></footer>`;
@@ -1098,7 +1097,9 @@ function renderExercise(round: StudyRound, usingChoices: boolean, flow: WordFlow
     <h1 class="word" id="word" lang="en" tabindex="-1"></h1>
     <div class="answer-panel">
       ${feedback && flow === 'quiz' ? '' : usingChoices ? renderChoices(round) : feedback ? '' : form}
-      ${feedback ? renderFeedback(feedback, flow, canSave) : ''}
+      ${feedback ? renderFeedback(feedback, flow, canSave) : `<div class="answer-actions">
+        <button type="button" class="outline-button" data-action="show">${icon('eye')}查看释义（算错）</button>
+      </div>`}
     </div>
   </div>`;
 }
@@ -1117,13 +1118,13 @@ function renderFeedback(feedback: WordFeedback, flow: WordFlow, canSave: boolean
   const canJudge = feedback.source === 'text' && (flow !== 'quiz' || !feedback.automatic);
   const automaticLabel = feedback.source === 'text'
     ? (feedback.automatic ? '匹配词库释义' : '未匹配词库释义')
-    : (feedback.source === 'shown' ? '已查看答案' : (feedback.automatic ? '选择正确' : '选择有误'));
+    : (feedback.source === 'shown' ? '已查看释义，本题算错' : (feedback.automatic ? '选择正确' : '选择有误'));
   const effective = feedback.manual ?? feedback.automatic;
-  const status = feedback.source === 'shown' ? 'is-shown' : feedback.automatic ? '' : 'is-wrong';
+  const status = feedback.automatic ? '' : 'is-wrong';
   return `<section class="feedback ${status}" aria-labelledby="feedback-title">
     <h3 class="feedback-title" id="feedback-title">${icon(feedback.source === 'shown' ? 'eye' : feedback.automatic ? 'check' : 'close')}${automaticLabel}</h3>
     <p class="submitted-answer" id="submitted-answer" hidden></p>
-    ${flow !== 'quiz' || canJudge ? '<p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>' : ''}
+    ${flow !== 'quiz' || canJudge || feedback.source === 'shown' ? '<p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>' : ''}
     <div class="feedback-actions">
       ${canJudge ? `<div class="judge" role="group" aria-label="人工判断">
         <p>本题判定 <strong>${effective ? '正确' : '错误'}</strong>${feedback.manual === null ? ' · 自动' : ' · 人工'}</p>
