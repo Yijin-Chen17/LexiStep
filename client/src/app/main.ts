@@ -7,6 +7,7 @@ import {
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
 import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
+import { openSpellingChallenge } from '../vocabulary/spelling.ts';
 import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
 import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
@@ -234,9 +235,7 @@ function studyStatsSummary(now = Date.now()) {
     try { sourceDeck = getDeck(id); } catch { continue; }
     if (!sourceDeck || !isRecord(entry)) continue;
     const restored = id === deck.id ? progress : restoreProgress(entry, sourceDeck);
-    const memoryCount = restored.memory?.length ?? 0;
-    const batchMastered = restored.learning?.items.filter((item) => item.stage === 'mastered').length ?? 0;
-    totalMastered += Math.max(memoryCount, restored.offset + batchMastered);
+    totalMastered += deckLearnedCount(restored, sourceDeck);
   }
   return { studyDays: activeDates.size, streak, totalMastered, recentDays };
 }
@@ -1183,6 +1182,7 @@ function renderList(page: string) {
   view.innerHTML = `<div class="list-page">
     <div class="page-intro"><div><h1>${review ? '错题本' : '词库'}</h1><p class="page-subtitle" id="list-summary"></p></div>
       <div class="gre-actions">
+        <button class="outline-button" type="button" id="open-spelling">拼词挑战</button>
         <button class="outline-button" type="button" id="export-list-csv">${review ? '导出错题 CSV' : '导出词库 CSV'}</button>
         ${review ? canReview ? '<button class="primary-button" type="button" data-action="review">开始到期复习</button>' : '<a class="outline-button" href="#words">查看复习计划</a>' : '<button class="outline-button" type="button" data-action="import">导入词库</button>'}
       </div>
@@ -1212,6 +1212,7 @@ function renderList(page: string) {
       renderRows();
     });
   }
+  element(view, '#open-spelling').onclick = () => openSpellingChallenge(view, filteredListItems(review));
   element(view, '#export-list-csv').addEventListener('click', () => {
     const items = filteredListItems(review);
     if (!items.length) return;
@@ -1250,7 +1251,7 @@ function filteredListItems(review: boolean) {
       if (vocabFilter === 'unlearned') return !mem && !learningSet.has(word.id) && !!word.keys.size;
       if (vocabFilter === 'due') return !!mem && mem.dueDay <= today;
       if (vocabFilter === 'mistake') return byMistake.has(word.id);
-      if (vocabFilter === 'custom') return !!progress.meanings[word.id]?.length;
+      if (vocabFilter === 'custom') return Object.hasOwn(progress.meanings, word.id) && !!progress.meanings[word.id].length;
       return true;
     })
     .map((word) => wordForPractice(progress, word))
@@ -1274,6 +1275,8 @@ function renderRows() {
   const memoryMap = new Map((progress.memory ?? []).map((item) => [item.id, item]));
   const learningSet = new Set((progress.learning?.items ?? []).filter((item) => item.stage !== 'mastered').map((item) => item.id));
   const items = filteredListItems(review);
+  element<HTMLButtonElement>(view, '#export-list-csv').disabled = !items.length;
+  element<HTMLButtonElement>(view, '#open-spelling').disabled = !items.some((word) => word.senses.length);
   const results = element(view, '#list-results');
   if (!items.length) {
     results.innerHTML = `<p class="empty-state" role="status">${review && !progress.mistakes.length ? '当前词库暂时没有错题。' : '没有找到匹配的单词。'}</p>
@@ -1290,7 +1293,7 @@ function renderRows() {
   const body = element<HTMLTableSectionElement>(results, 'tbody');
   for (const word of items.slice(first, first + pageSize)) {
     const baseWord = deck.byId.get(word.id) ?? word;
-    const customList = progress.meanings[word.id] ?? [];
+    const customList = Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : [];
     const row = body.insertRow();
     const term = row.insertCell();
     term.textContent = word.term;
@@ -1351,7 +1354,7 @@ function renderRows() {
         const cleaned = personalMeaning(input.value);
         if (!cleaned) { err.textContent = '请输入含中文的有效释义（不超过 120 字）。'; return; }
         if (word.keys.has(normalizeAnswer(cleaned))) { err.textContent = '该释义已存在。'; return; }
-        progress.meanings[word.id] = [...(progress.meanings[word.id] ?? []), cleaned];
+        progress.meanings = { ...progress.meanings, [word.id]: [...customList, cleaned] };
         persist();
         renderRows();
       });

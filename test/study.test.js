@@ -1,3 +1,4 @@
+import { normalizeSpelling, spellingRound } from '../client/src/vocabulary/spelling.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -403,4 +404,18 @@ test('rejects impossible check-in dates and correct counts beyond the total', ()
   const restored = parseSnapshot(JSON.stringify(snapshot));
   assert.deepEqual(restored.checkins, { [valid.date]: valid });
   assert.equal(restored.greDaily, undefined);
+});
+
+test('spelling rounds skip missing definitions, sample without replacement and accept equivalent typography', () => {
+  const words = readVocabulary("alpha,甲\nbeta,乙\ndon't,不要\nempty,\ndelta,丁\necho,戊\nfoxtrot,己");
+  const original = words.map((word) => word.id);
+  const round = spellingRound(words, () => 0);
+  assert.equal(round.length, 5);
+  assert.equal(new Set(round.map((word) => word.id)).size, 5);
+  assert.ok(round.every((word) => word.senses.length));
+  assert.deepEqual(words.map((word) => word.id), original);
+  assert.deepEqual(spellingRound([words[3]]), []);
+  assert.deepEqual(spellingRound([words[2]]), [words[2]]);
+  assert.equal(normalizeSpelling('  ＤＯＮ’Ｔ   Stop  '), "don't stop");
+  assert.notEqual(normalizeSpelling('re-sign'), normalizeSpelling('resign'));
 });

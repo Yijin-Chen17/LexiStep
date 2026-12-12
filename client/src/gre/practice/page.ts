@@ -1,3 +1,5 @@
+import { questionQueue } from './queue.ts';
+import { randomGreId } from '../crypto.ts';
 import { COMPARISON_LABELS, gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import { formatDuration } from '../format.ts';
 import { normalizeSession } from '../storage.ts';
@@ -35,16 +37,7 @@ function selectionHint(question: GreBank['questions'][number]) {
   return min === max ? `选 ${min} 项` : `选 ${min}–${max} 项`;
 }
 
-function shuffleIds(ids: string[]) {
-  const copy = [...ids];
-  for (let i = copy.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, params, navigate, accountId, onGreAttempt, getCheckinInfo }: GreScreenContext & { bank: GreBank; mode: GreMode; params?: URLSearchParams }) {
+export async function mountPractice(view: HTMLElement, { store, bank, signal, mode, params = new URLSearchParams(), navigate, accountId, onGreAttempt, getCheckinInfo }: GreScreenContext & { bank: GreBank; mode: GreMode; params?: URLSearchParams }) {
   const questions = new Map(bank.questions.map((question) => [question.id, question]));
   const materials = new Map(bank.materials.map((material) => [material.id, material]));
   const dayAttempts = await store.attempts(bank.bank_id);
@@ -58,20 +51,13 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     if (!existing) return navigate(`gre/bank/${bank.bank_id}`);
     session = normalizeSession(existing);
   } else {
-    const wrong = new Set(dayAttempts.filter((item) => item.tries > 0 && !item.lastCorrect).map((item) => item.questionId));
-    const groupFilter = params?.get('group');
-    let queue = bank.questions.filter((question) => {
-      if (groupFilter && groupFilter !== 'all' && question.group !== groupFilter) return false;
-      return mode === 'all' || mode === question.section || mode === question.type ||
-        (mode === 'wrong' && wrong.has(question.id)) || (mode === 'starred' && starredIds.has(question.id));
-    }).map((question) => question.id);
+    const attempts = new Map(dayAttempts.map((item) => [item.questionId, item]));
+    const queue = questionQueue(bank.questions, attempts, mode, params);
     if (!queue.length) return navigate(`gre/bank/${bank.bank_id}`);
-    if (params?.get('shuffle') === '1') queue = shuffleIds(queue);
-    const startId = params?.get('start');
+    const startId = params.get('start');
     const startIndex = startId ? Math.max(0, queue.indexOf(startId)) : 0;
-    const random = crypto.getRandomValues(new Uint8Array(16));
     const next: GreSession = {
-      id: Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      id: randomGreId(),
       queue,
       index: startIndex,
       selection: [],
@@ -86,7 +72,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     session = await store.newSession(bank.bank_id, next, existing);
     if (signal.aborted) return;
     void pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
-    history.replaceState(null, '', `#gre/practice/${bank.bank_id}/resume`);
+    history.replaceState({ route: `gre/practice/${bank.bank_id}/resume` }, '', location.pathname + location.search);
   }
 
   let urls = new Map<string, string>();

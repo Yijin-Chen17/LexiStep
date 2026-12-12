@@ -703,3 +703,13 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
   .library-nav summary { min-height: 38px; gap: 6px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; font-size: .8rem; }
   .library-subnav { margin-left: 8px; }
 }
+
+.spelling-dialog { overflow-wrap: anywhere; }
+.spelling-dialog h3 { margin-top: 18px; }
+.spelling-dialog .spelling-meta { margin-bottom: 8px; }
+.spelling-dialog .spelling-clue { padding: 16px; background: var(--accent-wash); color: var(--text); border-radius: 10px; font-weight: 600; white-space: pre-line; }
+.spelling-dialog input { background: var(--field); color: var(--text); border: 1px solid var(--control-line); border-radius: 8px; }
+.spelling-dialog .spelling-hint { min-height: 1.5em; margin: 6px 0; }
+.spelling-result .is-right { color: var(--right); }
+.spelling-result .is-wrong { color: var(--wrong); }
+.spelling-missed { padding-inline-start: 1.3em; }

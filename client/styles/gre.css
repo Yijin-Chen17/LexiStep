@@ -37,7 +37,8 @@
 .gre-draft-list { margin-top: 28px; }
 .gre-draft-list h2, .gre-editor-block h2 { font-size: 1rem; }
 .gre-import-form, .gre-bank-start { display: grid; gap: 16px; max-width: 640px; }
-.gre-start-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.gre-bank-shortcuts:has(:not([hidden])) { margin-top: 12px; }
+.gre-start-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .gre-bank-heading { min-width: 0; }
 .gre-rename-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .gre-rename-form input { min-height: 38px; padding: 6px 10px; min-width: min(260px, 70vw); }

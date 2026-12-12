@@ -1,0 +1,109 @@
+import { element } from '../dom.ts';
+import { shuffle } from '../shuffle.ts';
+import type { VocabularyWord } from './vocabulary.ts';
+
+export function normalizeSpelling(text: string) {
+  return text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
+}
+
+export function spellingRound(words: readonly VocabularyWord[], random = Math.random) {
+  return shuffle(words.filter((word) => word.senses.length > 0), random).slice(0, 5);
+}
+
+export function openSpellingChallenge(host: HTMLElement, words: readonly VocabularyWord[]) {
+  let round = spellingRound(words);
+  if (!round.length) return;
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'spelling-dialog';
+  dialog.setAttribute('aria-labelledby', 'spelling-title');
+  dialog.innerHTML = `<div class="dialog-heading"><h2 id="spelling-title">拼词挑战</h2>
+    <button class="text-button" type="button" id="spelling-close">关闭</button></div>
+    <div id="spelling-body"></div>`;
+  const body = element(dialog, '#spelling-body');
+  element(dialog, '#spelling-close').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  host.append(dialog);
+
+  let index = 0;
+  let missed: VocabularyWord[] = [];
+  let streak = 0;
+  let best = 0;
+
+  function finish() {
+    body.innerHTML = `<h3 tabindex="-1">本轮完成</h3><p>拼对 ${round.length - missed.length} / ${round.length} 个词 · 最长连对 ${best} 个</p>
+      <ul class="spelling-missed"></ul><div class="gre-actions">
+      ${missed.length ? '<button class="primary-button" id="retry-spelling">重练失误词</button>' : ''}
+      <button class="outline-button" id="again-spelling">再抽一组</button></div>`;
+    for (const word of missed) {
+      const item = document.createElement('li');
+      item.textContent = `${word.term} · ${word.senses[0].meaning}`;
+      element(body, 'ul').append(item);
+    }
+    function restart(next: VocabularyWord[]) {
+      round = next;
+      index = 0;
+      streak = 0;
+      best = 0;
+      missed = [];
+      prompt();
+    }
+    body.querySelector('#retry-spelling')?.addEventListener('click', () => restart(spellingRound(missed)));
+    element(body, '#again-spelling').onclick = () => restart(spellingRound(words));
+    element(body, 'h3').focus();
+  }
+
+  function prompt() {
+    const word = round[index];
+    body.innerHTML = `<p class="spelling-meta">第 ${index + 1} / ${round.length} 词 · 当前连对 ${streak} 个</p>
+      <p class="spelling-clue"></p>
+      <form><label class="field-label" for="spelling-answer">根据释义拼写英文</label>
+        <input id="spelling-answer" lang="en" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+        <p class="spelling-hint" role="status"></p>
+        <div class="gre-actions"><button type="submit" class="primary-button">核对拼写</button>
+        <button type="button" class="outline-button" id="spelling-hint">字母提示</button>
+        <button type="button" class="text-button" id="spelling-reveal">看答案</button></div></form>
+      <div class="spelling-result" hidden><p role="status"></p><button class="primary-button" id="spelling-next"></button></div>`;
+    element(body, '.spelling-clue').textContent = word.lines.join('\n');
+    const form = element<HTMLFormElement>(body, 'form');
+    const input = element<HTMLInputElement>(form, 'input');
+    const hint = element<HTMLButtonElement>(form, '#spelling-hint');
+    hint.onclick = () => {
+      const letters = Array.from(normalizeSpelling(word.term));
+      const first = letters.find((letter) => /\p{L}/u.test(letter));
+      element(form, '.spelling-hint').textContent = `首字母 ${first} · 共 ${letters.filter((letter) => /\p{L}/u.test(letter)).length} 个字母`;
+      hint.disabled = true;
+      input.focus();
+    };
+    function grade(correct: boolean) {
+      if (form.hidden) return;
+      form.hidden = true;
+      if (!correct) missed.push(word);
+      streak = correct ? streak + 1 : 0;
+      best = Math.max(best, streak);
+      const result = element(body, '.spelling-result');
+      result.hidden = false;
+      const status = element(result, 'p');
+      status.className = correct ? 'is-right' : 'is-wrong';
+      status.textContent = `${correct ? '拼对了' : '正确拼写'} · ${word.term}`;
+      const next = element<HTMLButtonElement>(result, '#spelling-next');
+      next.textContent = index + 1 === round.length ? '查看成绩' : '下一个词';
+      next.onclick = () => {
+        index += 1;
+        if (index === round.length) finish();
+        else prompt();
+      };
+      next.focus();
+    }
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (input.value.trim()) grade(normalizeSpelling(input.value) === normalizeSpelling(word.term));
+      else input.focus();
+    };
+    element(form, '#spelling-reveal').onclick = () => grade(false);
+    input.focus();
+  }
+
+  dialog.showModal();
+  prompt();
+}

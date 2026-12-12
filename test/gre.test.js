@@ -1,3 +1,4 @@
+import { questionQueue } from '../client/src/gre/practice/queue.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
@@ -176,4 +177,22 @@ test('normalizes legacy GRE sessions and merges synced attempts while preserving
   assert.equal(q1?.lastCorrect, true);
   assert.equal(q1?.starred, true);
   assert.equal(q1?.lastDurationMs, 12000);
+});
+
+test('short GRE sessions filter before limiting and keep starred unanswered questions eligible', () => {
+  const questions = Array.from({ length: 24 }, (_, i) => ({
+    ...sampleBank.questions[i % 2], id: String(i), group: i < 20 ? 'First' : 'Second',
+  }));
+  const attempts = new Map([['0', { tries: 2, lastCorrect: false }], ['2', { tries: 0, starred: true }]]);
+  const params = new URLSearchParams('group=First&untried=1&limit=5');
+  assert.deepEqual(questionQueue(questions, attempts, 'verbal', params), ['2', '4', '6', '8', '10']);
+  params.set('shuffle', '1');
+  const sampled = questionQueue(questions, attempts, 'verbal', params);
+  assert.equal(sampled.length, 5);
+  assert.equal(new Set(sampled).size, 5);
+  assert.ok(sampled.every((id) => Number(id) > 0 && Number(id) < 20 && Number(id) % 2 === 0));
+  assert.deepEqual(questionQueue(questions, attempts, 'starred', params), ['2']);
+  assert.deepEqual(questionQueue(questions, attempts, 'wrong', new URLSearchParams()), ['0']);
+  assert.deepEqual(questionQueue(questions, attempts, 'wrong', params), []);
+  assert.equal(questionQueue(questions, attempts, 'all', new URLSearchParams('limit=-1')).length, 24);
 });
