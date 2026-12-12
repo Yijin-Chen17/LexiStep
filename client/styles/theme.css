@@ -1,0 +1,201 @@
+/* Shared palette for the study workspace and the GRE tools. */
+:root {
+  --frame: #f2f0eb;
+  --surface: #fffefa;
+  --panel: #faf8f2;
+  --field: #edeae1;
+  --line: #dedacf;
+  --quiet-line: #e8e5dd;
+  --control-line: #bcb8ac;
+  --text: #222424;
+  --muted: #51524f;
+  --quiet: #686761;
+  --accent: #17655f;
+  --accent-fill: #17655f;
+  --accent-strong: #11554f;
+  --accent-active: #103f3c;
+  --accent-ink: #fffefa;
+  --accent-wash: #e2f0eb;
+  --accent-line: #a3c9bf;
+  --focus-wash: #17655f52;
+  --coral: #e36643;
+  --icon-paper: #fffefa;
+  --icon-sun: #ffbf53;
+  --icon-flag: #f77854;
+  --coral-ink: #99412b;
+  --coral-wash: #fce9df;
+  --gold: #89530e;
+  --gold-wash: #fff0d2;
+  --gold-line: #eec37b;
+  --right: #216745;
+  --right-wash: #e6f4e9;
+  --right-line: #a0ceae;
+  --wrong: #ab352b;
+  --wrong-wash: #ffebe5;
+  --wrong-line: #efafa1;
+  --study-new: #24766e;
+  --study-review: #bc5132;
+  --scrim: #25231e66;
+  --shadow: 0 8px 26px -12px #392e1726;
+  --dialog-shadow: 0 18px 56px -12px #392e1740;
+  --sky: linear-gradient(115deg, #fbf4e4 6%, #ffe3bd 56%, #ffc49a);
+}
+
+:root[data-theme='dark'] {
+  --frame: #151a19;
+  --surface: #212826;
+  --panel: #1b211f;
+  --field: #2c3532;
+  --line: #3c4743;
+  --quiet-line: #323d39;
+  --control-line: #60716a;
+  --text: #f4f1e8;
+  --muted: #cfcec5;
+  --quiet: #abb5ae;
+  --accent: #8ad4c2;
+  --accent-fill: #89d1bd;
+  --accent-strong: #a2e2d0;
+  --accent-active: #6dbfa9;
+  --accent-ink: #103630;
+  --accent-wash: #243f39;
+  --accent-line: #48786d;
+  --focus-wash: #8ad4c266;
+  --coral: #ff9875;
+  --icon-paper: #233a35;
+  --coral-ink: #ffad8e;
+  --coral-wash: #492f27;
+  --gold: #f7c873;
+  --gold-wash: #413523;
+  --gold-line: #896433;
+  --right: #98deb1;
+  --right-wash: #233d2e;
+  --right-line: #4d8162;
+  --wrong: #ffa498;
+  --wrong-wash: #482d2a;
+  --wrong-line: #92524b;
+  --study-new: #7ecdba;
+  --study-review: #ff9979;
+  --scrim: #070c0bbd;
+  --shadow: 0 8px 26px -12px #0008;
+  --dialog-shadow: 0 20px 60px -10px #000a;
+  --sky: linear-gradient(115deg, #1f3839, #24494b 56%, #50485b);
+}
+
+::selection { color: #222424; background: #ffdda3; }
+.sidebar { background: var(--panel); border-color: var(--line); }
+.brand-copy strong, .auth-brand strong { font-family: "Avenir Next", var(--sans); font-weight: 700; letter-spacing: -.025em; }
+.brand-copy strong { font-size: 1.16rem; }
+.brand-copy small { font-size: .7rem; }
+.brand-mark { box-shadow: 0 0 0 1px #ffffff24; }
+@media (min-width: 641px) {
+  .brand-mark { width: 40px; height: 40px; }
+}
+.auth-brand .brand-mark { width: 64px; height: 64px; border-radius: 17px; }
+.brand-copy strong::after, .auth-brand strong::after { content: "."; color: var(--coral); }
+.nav-main .nav-link, .library-nav summary { font-weight: 500; }
+.nav-main .nav-link[aria-current='page'] { background: var(--text); border-color: transparent; color: var(--surface); font-weight: 600; }
+.nav-main .nav-link[aria-current='page'] svg { --icon-paper: var(--text); }
+.nav-link svg, .library-nav summary svg, .module-icon svg, .theme-picker svg { stroke-width: 1.8; }
+.nav-main svg, .library-nav summary svg { width: 20px; height: 20px; }
+.nav-main .nav-link:not([aria-current]) svg, .library-nav summary svg { color: var(--accent); }
+.library-nav summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  margin-right: 3px;
+}
+.library-nav[open] summary::after { transform: rotate(135deg); }
+.theme-picker summary { border-radius: 50%; color: var(--gold); }
+.theme-picker summary svg { width: 20px; height: 20px; }
+.theme-options { width: 164px; }
+.theme-picker summary:focus-visible { outline-offset: 3px; }
+.theme-options input { margin-left: auto; }
+.theme-options label { gap: 10px; min-height: 40px; }
+.theme-options label:has(:checked) { font-weight: 600; }
+.theme-options label svg { width: 17px; height: 17px; }
+
+/* The horizon stays at the bottom so it never sits behind the heading. */
+.home-page { container-type: inline-size; }
+.home-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--sky);
+  border-color: #5944241a;
+  padding-bottom: clamp(64px, 7.5vw, 100px);
+}
+:root[data-theme='dark'] .home-hero { border-color: var(--line); }
+.home-hero::before, .home-hero::after { content: ""; position: absolute; z-index: -1; }
+.home-hero::before {
+  width: 13%;
+  aspect-ratio: 1;
+  bottom: 21%;
+  left: 44%;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: linear-gradient(#ffb44e, #ef603e 76%);
+  box-shadow: 0 0 0 14px #fff7d53d, 0 0 0 15px #d6885344;
+}
+:where([data-theme='dark']) .home-hero::before {
+  bottom: 37%;
+  width: 11%;
+  background:
+    radial-gradient(circle at 68% 42%, #ffe1a9 2%, transparent 3%),
+    radial-gradient(circle at 53% 25%, #ffe1a9 1%, transparent 2%),
+    radial-gradient(circle at 70% 28%, transparent 48%, #ffdfac 49%, #f4b85f);
+  box-shadow: 0 0 0 14px #ffdda30d, 0 0 0 15px #ffdda32e;
+}
+.home-hero::after { inset: auto 0 0; height: 41%; background: url("./hills.svg") center bottom / 100% 100% no-repeat; }
+:root[data-theme='dark'] .home-hero::after { filter: brightness(.68) saturate(.85); }
+.home-heading time { display: flex; align-items: center; gap: 10px; color: var(--coral-ink); font-weight: 600; }
+.home-heading time::before {
+  content: "";
+  width: 24px;
+  height: 11px;
+  transform: skew(-22deg);
+  background: linear-gradient(90deg, var(--coral) 6px, transparent 6px 9px, #f3b44e 9px 15px, transparent 15px 18px, var(--study-new) 18px);
+}
+.home-summary { background: var(--surface); border-color: var(--surface); box-shadow: var(--shadow); }
+.home-summary dl > div { padding-inline: clamp(6px, 1.2cqi, 16px); }
+.home-summary dl > div:last-child { padding-right: 0; }
+.home-summary dl > div + div { border-color: var(--line); }
+.home-summary dt { color: var(--muted); }
+.home-summary dd { color: var(--accent); }
+.home-summary dl > div:nth-child(2) dd, .day-panel-review .day-label { color: var(--study-review); }
+.home-summary dl > div:last-child dd { color: var(--gold); }
+.module-entry { box-shadow: var(--shadow); grid-template-rows: 1fr auto; }
+.module-entry p { text-wrap: pretty; }
+.module-entry-gre .module-icon { background: var(--coral-wash); color: var(--coral-ink); }
+.module-icon svg { width: 29px; height: 29px; stroke-width: 1.6; }
+.module-entry a { border-radius: 24px; padding-inline: 18px; }
+.module-entry-gre a { color: var(--accent); border-color: var(--accent-line); }
+.password-strength[data-level='low'] i:first-child { background: var(--wrong); }
+.password-strength[data-level='medium'] i:nth-child(-n+2) { background: var(--gold); }
+.password-strength[data-level='high'] i { background: var(--right); }
+
+/* PDF selections are displayed on white paper in both modes. */
+.gre-region { --region: #17655f; border-color: var(--region); background: #17655f1c; }
+.gre-region.selected { --region: #ab482c; border-color: var(--region); background: #e3664321; }
+.gre-region > span:first-child, .gre-region-grip { background: var(--region); }
+
+@container (max-width: 660px) {
+  .home-hero { grid-template-columns: minmax(0, 1fr); padding-bottom: 56px; }
+  .home-hero::before { left: 80%; bottom: auto; top: 24px; width: 60px; }
+  .home-hero::after { height: 38%; background-size: 150% 100%; }
+  .home-heading h1 { font-size: 2rem; }
+}
+@container (max-width: 540px) {
+  .home-modules { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 420px) {
+  .nav-main svg, .library-nav summary svg { width: 17px; height: 17px; }
+  .home-hero { padding-inline: 16px; }
+  .home-hero::before { width: 48px; left: 84%; top: 34px; }
+  .home-heading h1 { font-size: clamp(1.5rem, 7.5vw, 2rem); }
+  .home-summary { padding: 14px 10px; }
+  .home-summary dt { font-size: .74rem; }
+}

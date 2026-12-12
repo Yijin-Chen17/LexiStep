@@ -198,3 +198,28 @@ test('supports jumping directly to a later deck section without starting from th
   const updatedSections = deckSections(restored, large, 6);
   assert.deepEqual(updatedSections.map((s) => [s.learned, s.active]), [[0, false], [0, false], [1, true]]);
 });
+
+test('flashcard directions survive reload and self-ratings follow the learning plan, separate from the quiz', () => {
+  for (const mode of ['card', 'reverse', 'listen']) {
+    const { snapshot, progress } = setup({ mode });
+    const batch = beginLearning(snapshot, progress, deck, now);
+    batch.items.forEach((item) => rememberWord(batch, item, now));
+    const id = batch.items[0].id;
+    batch.prompt = newPrompt('card-recall', [id], batch.mode);
+    progress.difficult = [id, 'unknown', id, null];
+    const saved = parseSnapshot(JSON.stringify(snapshot));
+    const restored = saved.decks.gre = restoreProgress(saved.decks.gre, deck);
+    assert.equal(saved.plan.mode, mode);
+    assert.deepEqual(restored.difficult, [id]);
+    assert.equal(restored.learning.prompt.mode, mode);
+    const item = restored.learning.items[0];
+    for (const [i, known] of [true, false, true, true].entries()) {
+      const prompt = restored.learning.prompt ??= newPrompt('next', [id], mode);
+      prompt.feedback = { source: 'card', automatic: false, manual: known, selected: null };
+      assert.ok(settleLearning(saved, restored, item, deck.byId.get(id), now + i * 16000));
+      assert.equal(restored.memory.length, i === 3 ? 1 : 0);
+    }
+    assert.equal(restored.mistakes[0].id, id);
+    assert.equal(openDailyQuiz(saved, new Map([[id, deck.byId.get(id)]]), now).mode, 'text');
+  }
+});

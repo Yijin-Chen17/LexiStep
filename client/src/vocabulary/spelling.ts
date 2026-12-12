@@ -1,5 +1,5 @@
 import { element } from '../dom.ts';
-import { shuffle } from '../shuffle.ts';
+import { randomItems } from '../shuffle.ts';
 import type { VocabularyWord } from './vocabulary.ts';
 
 export function normalizeSpelling(text: string) {
@@ -7,7 +7,12 @@ export function normalizeSpelling(text: string) {
 }
 
 export function spellingRound(words: readonly VocabularyWord[], random = Math.random) {
-  return shuffle(words.filter((word) => word.senses.length > 0), random).slice(0, 5);
+  const round: VocabularyWord[] = [];
+  for (const word of randomItems(words, random)) {
+    if (word.senses.length) round.push(word);
+    if (round.length === 5) break;
+  }
+  return round;
 }
 
 export function openSpellingChallenge(host: HTMLElement, words: readonly VocabularyWord[]) {
@@ -56,6 +61,7 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
   function prompt() {
     const word = round[index];
     body.innerHTML = `<p class="spelling-meta">第 ${index + 1} / ${round.length} 词 · 当前连对 ${streak} 个</p>
+      <progress aria-label="拼词进度" max="${round.length}" value="${index}"></progress>
       <p class="spelling-clue"></p>
       <form><label class="field-label" for="spelling-answer">根据释义拼写英文</label>
         <input id="spelling-answer" lang="en" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" required>
@@ -63,7 +69,7 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
         <div class="gre-actions"><button type="submit" class="primary-button">核对拼写</button>
         <button type="button" class="outline-button" id="spelling-hint">字母提示</button>
         <button type="button" class="text-button" id="spelling-reveal">看答案</button></div></form>
-      <div class="spelling-result" hidden><p role="status"></p><button class="primary-button" id="spelling-next"></button></div>`;
+      <div class="spelling-result" hidden><p class="spelling-attempt" hidden></p><p role="status"></p><button class="primary-button" id="spelling-next"></button></div>`;
     element(body, '.spelling-clue').textContent = word.lines.join('\n');
     const form = element<HTMLFormElement>(body, 'form');
     const input = element<HTMLInputElement>(form, 'input');
@@ -75,15 +81,22 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
       hint.disabled = true;
       input.focus();
     };
-    function grade(correct: boolean) {
+    function grade(answer: string) {
       if (form.hidden) return;
+      const correct = normalizeSpelling(answer) === normalizeSpelling(word.term);
       form.hidden = true;
+      element<HTMLProgressElement>(body, 'progress').value = index + 1;
       if (!correct) missed.push(word);
       streak = correct ? streak + 1 : 0;
       best = Math.max(best, streak);
       const result = element(body, '.spelling-result');
       result.hidden = false;
-      const status = element(result, 'p');
+      if (!correct && answer) {
+        const attempt = element(result, '.spelling-attempt');
+        attempt.hidden = false;
+        attempt.textContent = `你的拼写 · ${answer}`;
+      }
+      const status = element(result, '[role="status"]');
       status.className = correct ? 'is-right' : 'is-wrong';
       status.textContent = `${correct ? '拼对了' : '正确拼写'} · ${word.term}`;
       const next = element<HTMLButtonElement>(result, '#spelling-next');
@@ -97,10 +110,10 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
     }
     form.onsubmit = (event) => {
       event.preventDefault();
-      if (input.value.trim()) grade(normalizeSpelling(input.value) === normalizeSpelling(word.term));
+      if (input.value.trim()) grade(input.value.trim());
       else input.focus();
     };
-    element(form, '#spelling-reveal').onclick = () => grade(false);
+    element(form, '#spelling-reveal').onclick = () => grade('');
     input.focus();
   }
 

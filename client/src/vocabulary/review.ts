@@ -30,11 +30,51 @@ export function recallEstimate(memory: WordMemory, day: number) {
   return TARGET_RECALL ** (Math.max(0, day - memory.lastDay) / memory.stability);
 }
 
-export function dueReviews(progress: unknown, day: number): WordMemory[] {
-  return memoryRecords(progress).filter((word): word is WordMemory =>
-    isRecord(word) && typeof word.id === 'string' && isSafeInteger(word.lastDay) && isSafeInteger(word.dueDay) &&
-    word.dueDay <= day && isFiniteNumber(word.stability) && word.stability > 0).sort((first, second) =>
-    recallEstimate(first, day) - recallEstimate(second, day) || first.dueDay - second.dueDay || first.id.localeCompare(second.id));
+function isDue(word: unknown, day: number): word is WordMemory {
+  return isRecord(word) && typeof word.id === 'string' && isSafeInteger(word.lastDay) && isSafeInteger(word.dueDay) &&
+    word.dueDay <= day && isFiniteNumber(word.stability) && word.stability > 0;
+}
+
+export function dueIds(progress: unknown, day: number, pending: readonly string[]) {
+  const wanted = new Set(pending);
+  const due = new Set<string>();
+  for (const word of memoryRecords(progress)) {
+    if (isDue(word, day) && wanted.has(word.id)) {
+      due.add(word.id);
+      if (due.size === wanted.size) break;
+    }
+  }
+  return due;
+}
+
+interface RankedReview {
+  word: WordMemory;
+  recall: number;
+}
+
+function compareReviews(a: RankedReview, b: RankedReview) {
+  return a.recall - b.recall || a.word.dueDay - b.word.dueDay || a.word.id.localeCompare(b.word.id);
+}
+
+export function dueReviews(progress: unknown, day: number, limit = Infinity): WordMemory[] {
+  if (limit <= 0) return [];
+  const ranked: RankedReview[] = [];
+  // The dashboard needs only one candidate and practice takes at most one round.
+  for (const word of memoryRecords(progress)) {
+    if (!isDue(word, day)) continue;
+    const candidate = { word, recall: recallEstimate(word, day) };
+    if (limit === Infinity) {
+      ranked.push(candidate);
+      continue;
+    }
+    if (ranked.length === limit && compareReviews(candidate, ranked[limit - 1]) >= 0) continue;
+    let position = ranked.length;
+    while (position && compareReviews(candidate, ranked[position - 1]) < 0) position -= 1;
+    ranked.splice(position, 0, candidate);
+    if (ranked.length > limit) ranked.pop();
+  }
+  if (limit === Infinity) ranked.sort(compareReviews);
+  return ranked.map(({ word }) => word);
 }
 
 export function reviewLoad(decks: Record<string, unknown>, today: number, excluded?: WordMemory | null): ReviewLoad {

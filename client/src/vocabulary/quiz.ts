@@ -1,4 +1,4 @@
-import { PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
+import { isCardMode, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 import type { StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isRecord } from '../../../shared/validation.ts';
 import { dailyProgress, newPrompt, restoreRound } from './study.ts';
@@ -9,7 +9,7 @@ export function openDailyQuiz(snapshot: StudySnapshot, terms: ReadonlyMap<string
   if (!snapshot.plan || !terms.size) return null;
   const { date } = dailyProgress(snapshot, now);
   const saved = snapshot.quiz;
-  const mode = snapshot.plan.mode;
+  const mode = isCardMode(snapshot.plan.mode) ? 'text' : snapshot.plan.mode;
   const restored = isRecord(saved) && saved.date === date
     ? restoreRound(saved.round, terms, mode, PLAN_LIMITS.newWords) : null;
   const round = restored ?? newPrompt(date, [], mode);

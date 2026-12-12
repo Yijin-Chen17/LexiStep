@@ -81,6 +81,8 @@ export interface GreSession {
   answers?: Record<string, GreFeedback>;
   selections?: Record<string, string[]>;
   elapsedMs?: number;
+  pendingTimes?: Record<string, number>;
+  paceSeconds?: number;
   completed?: boolean;
   updatedAt?: number;
 }

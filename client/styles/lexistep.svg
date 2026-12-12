@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>LexiStep · 书签猫</title>
+  <rect width="64" height="64" rx="17" fill="#124c46"/>
+  <path d="M32 49h11V38h10v-9" fill="none" stroke="#ffbf53" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#fff9e8" d="M9 38V11q0-3 2.5-1l6.5 5q4-1 8 0l6.5-5q2.5-2 2.5 1v27l-13-6zM9 43l13-6 13 6v10H17a8 8 0 0 1-8-8z"/>
+  <path fill="#ffbf53" d="M9 11q0-3 2.5-1l6.5 5q-1 6-9 6z"/>
+  <g fill="#124c46">
+    <circle cx="16" cy="23" r="2.2"/>
+    <circle cx="28" cy="23" r="2.2"/>
+  </g>
+  <path d="M19 26q1 2 3 0 2 2 3 0" fill="none" stroke="#124c46" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+  <path fill="#ff825c" d="M47 8.5Q48.2 15 54.5 16Q48.2 17.2 47 23.5Q45.8 17.2 39.5 16Q45.8 15 47 8.5"/>
+</svg>

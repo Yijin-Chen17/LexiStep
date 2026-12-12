@@ -1,6 +1,16 @@
 import { isInteger, isRecord, isSafeInteger } from './validation.ts';
 
-export type AnswerMode = 'text' | 'choice';
+export type CardMode = 'card' | 'reverse' | 'listen';
+export type AnswerMode = 'text' | 'choice' | CardMode;
+
+export function isCardMode(value: unknown): value is CardMode {
+  return value === 'card' || value === 'reverse' || value === 'listen';
+}
+
+export function isAnswerMode(value: unknown): value is AnswerMode {
+  return value === 'text' || value === 'choice' || isCardMode(value);
+}
+
 export type PracticeKind = 'normal' | 'review';
 
 export interface StudyPlan {
@@ -72,7 +82,7 @@ export function createSnapshot(): StudySnapshot {
 export function validatePlan(value: unknown): StudyPlan | null {
   if (!isRecord(value) || !isInteger(value.newWords) || value.newWords < 1 || value.newWords > PLAN_LIMITS.newWords ||
       !isInteger(value.reviews) || value.reviews < 0 || value.reviews > PLAN_LIMITS.reviews ||
-      (value.mode !== 'text' && value.mode !== 'choice') || typeof value.timeZone !== 'string') return null;
+      !isAnswerMode(value.mode) || typeof value.timeZone !== 'string') return null;
   const repetitions = value.repetitions;
   if (repetitions !== undefined && (!isInteger(repetitions) || repetitions < 1 || repetitions > PLAN_LIMITS.repetitions)) return null;
   const unitSize = value.unitSize;

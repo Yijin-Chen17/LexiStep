@@ -279,6 +279,12 @@ export function greStorage(accountId?: string) {
       sessions.put(normalized, key(bank));
       return normalized;
     }),
+    saveTiming: (bank: string, session: GreSession, elapsedMs: number) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
+      const current = await result<GreSession | undefined>(sessions.get(key(bank)));
+      if (!current || current.completed || current.id !== session.id || current.index !== session.index ||
+          current.answers?.[current.queue[current.index]] || (current.elapsedMs ?? 0) >= elapsedMs) return;
+      sessions.put({ ...current, elapsedMs, pendingTimes: session.pendingTimes, updatedAt: Date.now() }, key(bank));
+    }),
     saveSelection: (bank: string, session: GreSession, selection: string[]) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
       const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
       if (!raw || raw.id !== session.id || raw.index !== session.index) return;
@@ -303,6 +309,7 @@ export function greStorage(accountId?: string) {
         feedback,
         completed: false,
         elapsedMs: elapsedMs ?? current.elapsedMs,
+        pendingTimes: session.pendingTimes ?? current.pendingTimes,
         updatedAt: Date.now(),
       };
       sessions.put(next, key(bank));
@@ -326,6 +333,8 @@ export function greStorage(accountId?: string) {
         starred: previous?.starred,
         lastDurationMs: feedback.durationMs,
       }, key(bank, questionId));
+      const pendingTimes = { ...(session.pendingTimes ?? current.pendingTimes) };
+      delete pendingTimes[questionId];
       const answers = { ...(current.answers ?? {}), [questionId]: feedback };
       const records = current.queue.map((id) => answers[id]).filter((item): item is GreFeedback => !!item);
       const results = records.map((item) => item.correct);
@@ -339,6 +348,7 @@ export function greStorage(accountId?: string) {
         records,
         results,
         elapsedMs: elapsedMs ?? current.elapsedMs,
+        pendingTimes,
         updatedAt: Date.now(),
       };
       sessions.put(next, key(bank));
@@ -360,6 +370,7 @@ export function greStorage(accountId?: string) {
         feedback,
         completed,
         elapsedMs: elapsedMs ?? current.elapsedMs,
+        pendingTimes: session.pendingTimes ?? current.pendingTimes,
         updatedAt: Date.now(),
       };
       sessions.put(next, key(bank));
@@ -373,6 +384,7 @@ export function greStorage(accountId?: string) {
         ...current,
         completed: true,
         elapsedMs: elapsedMs ?? current.elapsedMs,
+        pendingTimes: session.pendingTimes ?? current.pendingTimes,
         updatedAt: Date.now(),
       };
       sessions.put(next, key(bank));

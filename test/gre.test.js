@@ -1,3 +1,4 @@
+import { practiceReport } from '../client/src/gre/practice/report.ts';
 import { questionQueue } from '../client/src/gre/practice/queue.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -195,4 +196,25 @@ test('short GRE sessions filter before limiting and keep starred unanswered ques
   assert.deepEqual(questionQueue(questions, attempts, 'wrong', new URLSearchParams()), ['0']);
   assert.deepEqual(questionQueue(questions, attempts, 'wrong', params), []);
   assert.equal(questionQueue(questions, attempts, 'all', new URLSearchParams('limit=-1')).length, 24);
+});
+
+test('round reports keep skipped, incorrect, over-target and historical questions separate', () => {
+  const questions = new Map(sampleBank.questions.map((q) => [q.id, q]));
+  const [a, b, c, outside] = [...questions.keys()];
+  questions.set('same-type', { ...questions.get(a), id: 'same-type' });
+  const session = { queue: [a, b, c, 'same-type'], paceSeconds: 60, answers: {
+    [a]: { correct: false, durationMs: 60000 }, [b]: { correct: true, durationMs: 61000 },
+    'same-type': { correct: true }, [outside]: { correct: false, durationMs: 120000 },
+  } };
+  const report = practiceReport(session, questions);
+  assert.deepEqual(report.wrong, [a]);
+  assert.deepEqual(report.slow, [b]);
+  assert.equal(report.correct, 2);
+  assert.equal(report.answered, 3);
+  assert.deepEqual(report.byType.get(questions.get(a).type), {
+    total: 2, answered: 2, correct: 1, timed: 1, durationMs: 60000, over: 0,
+  });
+  assert.equal(report.byType.get(questions.get(c).type).answered, 0);
+  assert.deepEqual(practiceReport({ ...session, paceSeconds: undefined }, questions).slow, []);
+  assert.deepEqual(practiceReport({ ...session, paceSeconds: -2 }, questions).slow, []);
 });

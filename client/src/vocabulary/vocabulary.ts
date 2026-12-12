@@ -1,4 +1,4 @@
-import { shuffle } from '../shuffle.ts';
+import { randomItems, shuffle } from '../shuffle.ts';
 
 export interface VocabularyWord {
   id: string;
@@ -130,14 +130,12 @@ export function isCorrect(input: string, word: VocabularyWord) {
 
 export function makeChoices(word: VocabularyWord, words: readonly VocabularyWord[], random = Math.random): WordChoice[] {
   const correct = word.senses[0];
-  const candidates = shuffle(words.filter((candidate) => candidate.id !== word.id && candidate.keys.size), random);
   const choices = [{ label: correct.meaning, correct: true }];
   const usedKeys = new Set(word.keys);
   const usedWords = new Set<string>();
   for (const sameKind of [true, false]) {
-    for (const candidate of candidates) {
-      if (choices.length === 4) break;
-      if (usedWords.has(candidate.id)) continue;
+    for (const candidate of randomItems(words, random)) {
+      if (candidate.id === word.id || !candidate.keys.size || usedWords.has(candidate.id)) continue;
       const sense = candidate.senses.find((option) => {
         if (sameKind && option.kind !== correct.kind) return false;
         return !usedKeys.has(option.key);
@@ -146,6 +144,7 @@ export function makeChoices(word: VocabularyWord, words: readonly VocabularyWord
       choices.push({ label: sense.meaning, correct: false });
       usedKeys.add(sense.key);
       usedWords.add(candidate.id);
+      if (choices.length === 4) return shuffle(choices, random);
     }
   }
   return choices.length >= 2 ? shuffle(choices, random) : [];

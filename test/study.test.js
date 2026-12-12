@@ -1,3 +1,4 @@
+import { indexWords, searchWords } from '../client/src/vocabulary/list.ts';
 import { normalizeSpelling, spellingRound } from '../client/src/vocabulary/spelling.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -418,4 +419,27 @@ test('spelling rounds skip missing definitions, sample without replacement and a
   assert.deepEqual(spellingRound([words[2]]), [words[2]]);
   assert.equal(normalizeSpelling('  ＤＯＮ’Ｔ   Stop  '), "don't stop");
   assert.notEqual(normalizeSpelling('re-sign'), normalizeSpelling('resign'));
+});
+
+test('indexed search includes personal meanings, full-width text and updates after edits', () => {
+  const words = readVocabulary('alpha,甲\nbeta,乙');
+  const progress = createProgress();
+  progress.meanings.alpha = ['第一位'];
+  const index = indexWords(words, progress);
+  assert.deepEqual(searchWords(index, ' ＡＬＰＨＡ ').map((word) => word.id), ['alpha']);
+  assert.deepEqual(searchWords(index, '第一位')[0].lines, ['甲', '第一位']);
+  delete progress.meanings.alpha;
+  assert.deepEqual(searchWords(indexWords(words, progress), '第一位'), []);
+  assert.deepEqual(searchWords(index, '乙'), [words[1]]);
+});
+
+test('sampling a small round avoids shuffling the whole deck even with repeated random values', () => {
+  let calls = 0;
+  const random = () => { calls += 1; return 0; };
+  const words = gre.eligible.filter((word) => word.senses[0].kind === 'n');
+  assert.equal(new Set(spellingRound(words, random)).size, 5);
+  assert.equal(calls, 5);
+  const choices = makeChoices(words[0], words, random);
+  assert.equal(choices.length, 4);
+  assert.ok(calls < 20);
 });

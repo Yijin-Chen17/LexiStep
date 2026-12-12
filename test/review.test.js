@@ -142,3 +142,23 @@ test('finds later free dates when nearby slots fill under repeated lapses', () =
   assert.equal(peak, 1);
   assert.ok(progress.offset > 3);
 });
+
+test('bounded review selection matches full ranking with ties, overdue words and invalid records', () => {
+  const memory = Array.from({ length: 500 }, (_, index) => ({
+    id: `word-${500 - index}`, lastDay: today - 20 - index % 7,
+    dueDay: today + 1 - index % 6, stability: 0.5 + index % 3,
+  }));
+  const expected = memory.filter((item) => item.dueDay <= today).sort((a, b) =>
+    recallEstimate(a, today) - recallEstimate(b, today) || a.dueDay - b.dueDay || a.id.localeCompare(b.id));
+  const progress = { memory: [...memory, null, { ...memory[3], stability: 0 }] };
+  assert.deepEqual(dueReviews(progress, today), expected);
+  for (const limit of [0, 1, 5, 20]) assert.deepEqual(dueReviews(progress, today, limit), expected.slice(0, limit));
+});
+
+test('daily progress follows changes to the plan time zone in the same session', () => {
+  const { snapshot } = setup(30);
+  const time = Date.parse('2026-12-02T18:00:00Z');
+  assert.equal(dailyProgress(snapshot, time).date, '2026-12-03');
+  snapshot.plan.timeZone = 'UTC';
+  assert.equal(dailyProgress(snapshot, time).date, '2026-12-02');
+});

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7f9">
+  <meta name="theme-color" content="#f2f0eb">
   <meta name="description" content="LexiStep 英译中单词练习">
   <title>LexiStep · 首页</title>
   <script>
@@ -12,31 +12,59 @@
     if (themePreference === 'light' || themePreference === 'dark') document.documentElement.dataset.theme = themePreference;
     else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark';
   </script>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='2' y1='2' x2='34' y2='34' gradientUnits='userSpaceOnUse'%3E%3Cstop stop-color='%23254B7C'/%3E%3Cstop offset='1' stop-color='%23162B47'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='36' height='36' rx='10.5' fill='url(%23g)'/%3E%3Crect x='16.5' y='16' width='10.2' height='4.4' rx='2.2' fill='%23fff' fill-opacity='.36'/%3E%3Cpath d='M9.8 9.8C9.8 8.8 10.6 8 11.6 8H13.4C14.4 8 15.2 8.8 15.2 9.8V21.8H25.2C26.2 21.8 27 22.6 27 23.6V25.2C27 26.2 26.2 27 25.2 27H11.8C10.7 27 9.8 26.1 9.8 25V9.8Z' fill='%23fff'/%3E%3Cpath d='M20.9 8.7L25.9 13.7M25.9 8.7L20.9 13.7' stroke='%23F59E0B' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="./styles/lexistep.svg?inline">
   <link rel="stylesheet" href="./styles/app.css">
   <link rel="stylesheet" href="./styles/gre.css">
+  <link rel="stylesheet" href="./styles/theme.css">
   <script type="module" src="./src/app/main.ts"></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="i-practice" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h.01M11 9h.01M15 9h.01M17 9h.01M7 13h.01M11 13h.01M15 13h.01M17 13h.01M8 16h8"/></symbol>
-    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19V6a2 2 0 0 1 2-2h13v16H6a2 2 0 0 1 0-4h13M8 8h7m-7 4h4"/></symbol>
-    <symbol id="i-review" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 1-2.3-5.7L20 8m0-5v5h-5m-3 0v4l3 2"/></symbol>
-    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-practice" viewBox="0 0 24 24">
+      <path d="M17.5 18v2q0 1.5-1.5 1.5H5Q3.5 21.5 3.5 20V4Q3.5 2.5 5 2.5h11q1.5 0 1.5 1.5v4" fill="var(--icon-paper)"/>
+      <path d="M7 7h7M7 11h3M7 15h2"/>
+      <circle cx="17" cy="15" r="5.8" fill="var(--icon-sun)" stroke="none"/>
+      <path d="m13.7 15 2.3 2.2 4.5-5" stroke="#124c46" stroke-width="2.1"/>
+    </symbol>
+    <symbol id="i-cards" viewBox="0 0 24 24"><path d="M6 5h12M9 2h6"/><rect x="3" y="8" width="18" height="13" rx="2.5"/><path d="M9 13h6m-5 3h4"/></symbol>
+    <symbol id="i-quiz" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="4" rx="1.5"/><path d="M8 4.5H6a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2h-2M8.5 13.5l2.5 2.4 4.5-5"/></symbol>
+    <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M3 4v16M7 4v16m4-13v13m3-15 4-1 3.5 15-4 1z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24">
+      <path d="M4 7V4.5H10l2 2h8V19H4z" fill="var(--icon-sun)"/>
+      <path d="M2 9h20l-1.5 11H3.5z" fill="var(--icon-paper)"/>
+      <path d="M13 9h5v7l-2.5-1.5L13 16z" fill="var(--icon-flag)" stroke="none"/>
+    </symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8" fill="var(--icon-paper)"/>
+      <ellipse cx="12" cy="12" rx="3.5" ry="8" transform="rotate(-24 12 12)"/>
+      <path d="M3 12Q-2 20 14 15T20.5 6.5"/>
+      <circle cx="19.4" cy="5.5" r="2.8" fill="var(--icon-flag)" stroke="none"/>
+    </symbol>
+    <symbol id="i-book" viewBox="0 0 24 24">
+      <path d="M8 4.5 17.5 2a1.8 1.8 0 0 1 2.2 1.3L22 15q.4 2-1.5 2.5L17 18.4" fill="var(--icon-sun)"/>
+      <rect x="3" y="5" width="14" height="16" rx="2.5" fill="var(--icon-paper)"/>
+      <path d="m6.7 16.8 3.3-8 3.3 8m-5.5-2.5h4.4" stroke-width="2"/>
+    </symbol>
+    <symbol id="i-review" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 1.3 7M12 7.5V12l3.5 2.5"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M3 14v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m-5 11h5v-5M9 20H4v-5"/></symbol>
     <symbol id="i-contract" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4m5 11h-5v5M4 15h5v5"/></symbol>
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
-    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M10 5 6 9H3v6h3l4 4V5Zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 4 6 9H3v6h3l5 5zM15 9a4.5 4.5 0 0 1 0 6m3-9a8.5 8.5 0 0 1 0 12"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A8.75 8.75 0 0 1 10 3.5 8.75 8.75 0 1 0 20.5 14Z"/></symbol>
-    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor" fill-opacity=".2"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.8 14.4A9 9 0 0 1 9.6 3.2a9 9 0 1 0 11.2 11.2Z" fill="currentColor" fill-opacity=".2"/><path d="M17 3.5v5m-2.5-2.5h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
     <symbol id="i-device" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
-    <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1Z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24">
+      <path d="M2 20.5h20M3.5 20.5V16h5v-4.5h5V3"/>
+      <path fill="var(--icon-flag)" d="M13.5 3h8l-2 3 2 3h-8z"/>
+      <circle cx="6" cy="6" r="2.4" stroke="none" fill="var(--icon-sun)"/>
+    </symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M12 2.5 13.8 3l.7 1.8 1.7.7 1.8-.8 1.3 1.3-.8 1.8.7 1.7 1.8.7.5 1.8-.5 1.8-1.8.7-.7 1.7.8 1.8-1.3 1.3-1.8-.8-1.7.7-.7 1.8-1.8.5-1.8-.5-.7-1.8-1.7-.7-1.8.8-1.3-1.3.8-1.8-.7-1.7-1.8-.7L2.5 12 3 10.2l1.8-.7.7-1.7-.8-1.8L6 4.7l1.8.8 1.7-.7.7-1.8Z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1m2-14a3 3 0 0 1 0 6m1 3a5 5 0 0 1 3 4v1"/></symbol>
@@ -44,31 +72,7 @@
   <div class="app">
     <aside class="sidebar" aria-label="学习空间">
       <a href="#home" class="brand" aria-label="LexiStep 首页">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 36 36" fill="none">
-            <defs>
-              <linearGradient id="ls-bg-1" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#254B7C"/><stop offset="1" stop-color="#162B47"/>
-              </linearGradient>
-              <linearGradient id="ls-rim-1" x1="18" y1="0" x2="18" y2="36" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#FFFFFF" stop-opacity="0.34"/><stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/><stop offset="1" stop-color="#000000" stop-opacity="0.18"/>
-              </linearGradient>
-              <linearGradient id="ls-ink-1" x1="10" y1="8" x2="26" y2="27" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.82"/>
-              </linearGradient>
-              <linearGradient id="ls-x-1" x1="20" y1="8" x2="26" y2="14" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#FBBF24"/><stop offset="1" stop-color="#F59E0B"/>
-              </linearGradient>
-            </defs>
-            <rect width="36" height="36" rx="10.5" fill="url(#ls-bg-1)" stroke="none"/>
-            <rect x="0.6" y="0.6" width="34.8" height="34.8" rx="10" fill="none" stroke="url(#ls-rim-1)" stroke-width="1.2"/>
-            <rect x="16.5" y="16" width="10.2" height="4.4" rx="2.2" fill="#FFFFFF" fill-opacity="0.36" stroke="none"/>
-            <path d="M9.8 9.8C9.8 8.8 10.6 8 11.6 8H13.4C14.4 8 15.2 8.8 15.2 9.8V21.8H25.2C26.2 21.8 27 22.6 27 23.6V25.2C27 26.2 26.2 27 25.2 27H11.8C10.7 27 9.8 26.1 9.8 25V9.8Z" fill="url(#ls-ink-1)" stroke="none"/>
-            <circle cx="23.4" cy="11.2" r="4.8" fill="#F59E0B" fill-opacity="0.22" stroke="none"/>
-            <path d="M20.9 8.7L25.9 13.7M25.9 8.7L20.9 13.7" stroke="url(#ls-x-1)" stroke-width="2.2" stroke-linecap="round"/>
-            <circle cx="23.4" cy="11.2" r="0.85" fill="#FEF3C7" fill-opacity="0.9" stroke="none"/>
-          </svg>
-        </span>
+        <img class="brand-mark" src="./styles/lexistep.svg" alt="" width="40" height="40">
         <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的 GRE 学习空间</small></span>
       </a>
       <nav class="nav" aria-label="主导航">
@@ -78,15 +82,15 @@
           <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
         </div>
         <div id="module-nav" class="module-nav" hidden>
-          <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-book"/></svg>学习</a>
-          <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-practice"/></svg>今日检测</a>
-          <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-book"/></svg>词库</a>
+          <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-cards"/></svg>学习</a>
+          <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-quiz"/></svg>今日检测</a>
+          <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-shelf"/></svg>词库</a>
           <a class="nav-link" data-page="review" href="#review"><svg aria-hidden="true"><use href="#i-review"/></svg>错题本<span id="nav-review-count" class="nav-count" hidden></span></a>
           <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
         </div>
         <div class="nav-libraries">
-          <details class="library-nav" id="my-library-nav"><summary><svg aria-hidden="true"><use href="#i-book"/></svg>我的资料库</summary><div class="library-subnav"><a class="nav-link" data-page="my-words" href="#my-words">单词本</a><a class="nav-link" data-page="my-banks" href="#my-banks">题库</a></div></details>
-          <details class="library-nav" id="public-library-nav"><summary><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料库</summary><div class="library-subnav"><a class="nav-link" data-page="public-words" href="#public-words">单词本</a><a class="nav-link" data-page="public-banks" href="#public-banks">题库</a></div></details>
+          <details class="library-nav" id="my-library-nav"><summary><svg aria-hidden="true"><use href="#i-folder"/></svg>我的资料库</summary><div class="library-subnav"><a class="nav-link" data-page="my-words" href="#my-words">单词本</a><a class="nav-link" data-page="my-banks" href="#my-banks">题库</a></div></details>
+          <details class="library-nav" id="public-library-nav"><summary><svg aria-hidden="true"><use href="#i-globe"/></svg>公共资料库</summary><div class="library-subnav"><a class="nav-link" data-page="public-words" href="#public-words">单词本</a><a class="nav-link" data-page="public-banks" href="#public-banks">题库</a></div></details>
         </div>
       </nav>
       <div id="admin-nav" class="admin-nav" hidden><p>系统管理</p><a class="nav-link" data-page="admin-users" href="#admin-users"><svg aria-hidden="true"><use href="#i-users"/></svg>用户管理</a><a class="nav-link" data-page="admin-books" href="#admin-books"><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料管理</a></div>
@@ -112,9 +116,9 @@
             <summary class="outline-button icon-button" title="外观设置" aria-label="外观设置"><svg aria-hidden="true"><use href="#i-sun"/></svg></summary>
             <div class="theme-options">
               <fieldset><legend>外观</legend>
-                <label><input type="radio" name="theme" value="system" checked>跟随系统</label>
-                <label><input type="radio" name="theme" value="light">浅色</label>
-                <label><input type="radio" name="theme" value="dark">深色</label>
+                <label><svg aria-hidden="true"><use href="#i-device"/></svg>跟随系统<input type="radio" name="theme" value="system" checked></label>
+                <label><svg aria-hidden="true"><use href="#i-sun"/></svg>浅色<input type="radio" name="theme" value="light"></label>
+                <label><svg aria-hidden="true"><use href="#i-moon"/></svg>深色<input type="radio" name="theme" value="dark"></label>
               </fieldset>
             </div>
           </details>
@@ -142,31 +146,7 @@
     </form>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
-    <div class="auth-brand" aria-hidden="true"><span class="brand-mark">
-      <svg viewBox="0 0 36 36" fill="none">
-        <defs>
-          <linearGradient id="ls-bg-2" x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#254B7C"/><stop offset="1" stop-color="#162B47"/>
-          </linearGradient>
-          <linearGradient id="ls-rim-2" x1="18" y1="0" x2="18" y2="36" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#FFFFFF" stop-opacity="0.34"/><stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/><stop offset="1" stop-color="#000000" stop-opacity="0.18"/>
-          </linearGradient>
-          <linearGradient id="ls-ink-2" x1="10" y1="8" x2="26" y2="27" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.82"/>
-          </linearGradient>
-          <linearGradient id="ls-x-2" x1="20" y1="8" x2="26" y2="14" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#FBBF24"/><stop offset="1" stop-color="#F59E0B"/>
-          </linearGradient>
-        </defs>
-        <rect width="36" height="36" rx="10.5" fill="url(#ls-bg-2)" stroke="none"/>
-        <rect x="0.6" y="0.6" width="34.8" height="34.8" rx="10" fill="none" stroke="url(#ls-rim-2)" stroke-width="1.2"/>
-        <rect x="16.5" y="16" width="10.2" height="4.4" rx="2.2" fill="#FFFFFF" fill-opacity="0.36" stroke="none"/>
-        <path d="M9.8 9.8C9.8 8.8 10.6 8 11.6 8H13.4C14.4 8 15.2 8.8 15.2 9.8V21.8H25.2C26.2 21.8 27 22.6 27 23.6V25.2C27 26.2 26.2 27 25.2 27H11.8C10.7 27 9.8 26.1 9.8 25V9.8Z" fill="url(#ls-ink-2)" stroke="none"/>
-        <circle cx="23.4" cy="11.2" r="4.8" fill="#F59E0B" fill-opacity="0.22" stroke="none"/>
-        <path d="M20.9 8.7L25.9 13.7M25.9 8.7L20.9 13.7" stroke="url(#ls-x-2)" stroke-width="2.2" stroke-linecap="round"/>
-        <circle cx="23.4" cy="11.2" r="0.85" fill="#FEF3C7" fill-opacity="0.9" stroke="none"/>
-      </svg>
-    </span><strong>Lexi<span>Step</span></strong><small>每天一点，向前一步</small></div>
+    <div class="auth-brand" aria-hidden="true"><img class="brand-mark" src="./styles/lexistep.svg" alt="" width="40" height="40"><strong>Lexi<span>Step</span></strong><small>每天一点，向前一步</small></div>
     <div class="dialog-heading">
       <h2 id="account-title">登录</h2>
       <button id="close-account" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>

@@ -1,9 +1,9 @@
 import { isCorrect, normalizeAnswer, personalMeaning, withPersonalMeanings } from './vocabulary.ts';
-import { dueReviews, nextMemory, PLANNING_DAYS, reviewLoad, studyDay } from './review.ts';
+import { dueIds, dueReviews, nextMemory, PLANNING_DAYS, reviewLoad, studyDay } from './review.ts';
 import { addLearningWords, finishRecall, isLearningWord, LEARNING_BATCH_SIZE, startLearning } from './learning.ts';
 import type { LearningBatch, LearningRange, LearningWord } from './learning.ts';
 
-import { PLAN_DEFAULTS, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
+import { isAnswerMode, PLAN_DEFAULTS, PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 
 import type { AnswerMode, DailyStudy, PracticeKind, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isFiniteNumber, isInteger, isRecord, isSafeInteger } from '../../../shared/validation.ts';
@@ -11,6 +11,7 @@ import type { WordMemory } from './review.ts';
 import type { VocabularyDeck, VocabularyWord, WordChoice } from './vocabulary.ts';
 
 export type WordFeedback =
+  { source: 'card'; automatic: false; manual: boolean; selected: null } |
   { source: 'text'; automatic: boolean; manual: boolean | null; selected: null; saveMeaning?: boolean } |
   { source: 'choice'; automatic: boolean; manual: null; selected: number } |
   { source: 'shown'; automatic: false; manual: null; selected: null };
@@ -41,16 +42,25 @@ export interface VocabularyProgress {
   learning: LearningBatch | null;
   learnedToday: { date: string; ids: string[] } | null;
   meanings: Record<string, string[]>;
+  difficult: string[];
 }
 
 const ROUND_SIZE = 20;
 
 export function createProgress(): VocabularyProgress {
-  return { mode: 'text', offset: 0, normal: null, review: null, mistakes: [], memory: [], learning: null, learnedToday: null, meanings: {} };
+  return { mode: 'text', offset: 0, normal: null, review: null, mistakes: [], memory: [], learning: null, learnedToday: null, meanings: {}, difficult: [] };
 }
 
+let dateFormatter: Intl.DateTimeFormat | undefined;
+let formatterZone: string | undefined;
+
 export function dailyProgress(snapshot: StudySnapshot, now: Date | number = new Date()): DailyStudy {
-  const date = new Intl.DateTimeFormat('en-CA', { timeZone: snapshot.plan?.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const timeZone = snapshot.plan?.timeZone;
+  if (!dateFormatter || formatterZone !== timeZone) {
+    dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    formatterZone = timeZone;
+  }
+  const date = dateFormatter.format(now);
   return snapshot.daily?.date === date ? snapshot.daily : { date, normal: 0, review: 0 };
 }
 
@@ -174,7 +184,7 @@ export function restoreRound(round: unknown, terms: ReadonlyMap<string, Vocabula
       feedback = { source: 'shown', automatic: false, manual: null, selected: null };
     }
   }
-  const mode = round.mode === 'text' || round.mode === 'choice' ? round.mode : defaultMode;
+  const mode = isAnswerMode(round.mode) ? round.mode : defaultMode;
   return { id: round.id, queue: round.queue, results: round.results, input, choices, feedback, mode };
 }
 
@@ -198,7 +208,7 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
       entries.set(item.id, { id: item.id, count: item.count, lastAt: item.lastAt });
     }
   }
-  const mode = saved.mode === 'choice' ? 'choice' : 'text';
+  const mode = isAnswerMode(saved.mode) ? saved.mode : 'text';
   const memory = new Map<string, WordMemory>();
   const savedMemory: unknown[] | null = Array.isArray(saved.memory) ? saved.memory : null;
   for (const item of savedMemory ?? []) {
@@ -233,7 +243,7 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
       validItems = true;
     }
     if (validItems) {
-      const batchMode = batch.mode === 'choice' ? 'choice' : 'text';
+      const batchMode = isAnswerMode(batch.mode) ? batch.mode : 'text';
       const prompt = restoreRound(batch.prompt, terms, batchMode, 1);
       const active = batch.items.find((item) => item.id === prompt?.queue[0]);
       learning = { items: batch.items, step: batch.step, target: batch.target, mode: batchMode,
@@ -249,6 +259,8 @@ export function restoreProgress(saved: unknown, deck: VocabularyDeck): Vocabular
     mistakes: [...entries.values()],
     memory: savedMemory ? [...memory.values()] : null,
     learning, learnedToday, meanings,
+    difficult: Array.isArray(saved.difficult)
+      ? [...new Set(saved.difficult.filter((id: unknown): id is string => typeof id === 'string' && terms.has(id)))] : [],
   };
 }
 
@@ -433,8 +445,8 @@ export function settleLearning(snapshot: StudySnapshot, progress: VocabularyProg
 export function pruneReviewRound(progress: VocabularyProgress, today: number) {
   const round = progress.review;
   if (!round || round.results.length === round.queue.length) return false;
-  const due = new Set(dueReviews(progress, today).map((word) => word.id));
   const pending = round.queue.slice(round.results.length);
+  const due = dueIds(progress, today, pending);
   const valid = pending.filter((id) => due.has(id));
   if (valid.length === pending.length) return false;
   round.queue = [...round.queue.slice(0, round.results.length), ...valid];
@@ -453,7 +465,7 @@ export function startRound(progress: VocabularyProgress, kind: PracticeKind, dec
   if (kind === 'normal' && restart) progress.offset = 0;
   const queue = kind === 'normal'
     ? deck.eligible.slice(progress.offset, progress.offset + size).map((word) => word.id)
-    : dueReviews(progress, today).slice(0, size).map((item) => item.id);
+    : dueReviews(progress, today, size).map((item) => item.id);
   if (!queue.length) return null;
   const round = newPrompt(id, queue, progress.mode);
   progress[kind] = round;

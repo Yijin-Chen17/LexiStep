@@ -1,5 +1,5 @@
 import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabulary } from '../vocabulary/vocabulary.ts';
-import { BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
+import { isAnswerMode, isCardMode, BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
   beginLearning, completeLegacyCheckpoints, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
   refillLearning, restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
@@ -7,12 +7,15 @@ import {
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
 import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
+import { indexWords, searchWords } from '../vocabulary/list.ts';
+import { cardLabels, mountCard, openSprint } from '../vocabulary/flashcards.ts';
 import { openSpellingChallenge } from '../vocabulary/spelling.ts';
 import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
 import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
 import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
+import { attachPronunciation, stopPronunciation } from './pronunciation.ts';
 import { setupTheme } from './theme.ts';
 
 import type { AnswerMode, DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
@@ -20,7 +23,7 @@ import { errorMessage, isRecord } from '../../../shared/validation.ts';
 import type { StudyRound, VocabularyProgress, WordFeedback } from '../vocabulary/study.ts';
 import type { VocabularyDeck, VocabularyWord } from '../vocabulary/vocabulary.ts';
 import type { AccountUser } from './account-ui.ts';
-import { downloadBlob, element } from '../dom.ts';
+import { downloadBlob, element, showPage } from '../dom.ts';
 
 function hasKey<T extends object>(value: T, key: string | undefined): key is Extract<keyof T, string> {
   return key !== undefined && Object.hasOwn(value, key);
@@ -36,7 +39,6 @@ const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
 const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库', 'my-words': '我的单词本', 'my-banks': '我的题库', 'public-words': '公共单词本', 'public-banks': '公共题库' };
-const pageSize = 20;
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
 let account: AccountUser | null = null;
@@ -52,9 +54,8 @@ let localChanges = false;
 let currentPage = '';
 let activeRoute = location.hash.slice(1) || (typeof history.state?.route === 'string' ? history.state.route : 'home');
 history.replaceState({ route: activeRoute }, '', location.pathname + location.search);
-let listPage = 0;
-let query = '';
-type VocabFilter = 'all' | 'unlearned' | 'due' | 'mistake' | 'custom';
+const listQueries = { vocabulary: '', review: '' };
+type VocabFilter = 'all' | 'unlearned' | 'learning' | 'learned' | 'due' | 'mistake' | 'difficult' | 'custom';
 let vocabFilter: VocabFilter = 'all';
 type UnitFilter = 'all' | 'pending' | 'done';
 let unitFilter: UnitFilter = 'all';
@@ -139,7 +140,7 @@ async function flushAccountProgress() {
 
 function hasStudy(data: StudySnapshot) {
   return Object.keys(data.imports).length > 0 || Object.values(data.decks).some((item) => isRecord(item) && (
-    item.offset || isRecord(item.learning) || isRecord(item.learnedToday) ||
+    item.offset || (Array.isArray(item.difficult) && item.difficult.length) || isRecord(item.learning) || isRecord(item.learnedToday) ||
     (isRecord(item.meanings) && Object.keys(item.meanings).length) || (Array.isArray(item.mistakes) && item.mistakes.length) ||
     (isRecord(item.normal) && (item.normal.input || item.normal.feedback)) ||
     (isRecord(item.review) && Array.isArray(item.review.results) && item.review.results.length)
@@ -188,9 +189,8 @@ function activateDeck(id: string) {
   progress = restoreProgress(snapshot.decks[deck.id], deck);
   snapshot.decks[deck.id] = progress;
   if (!progress.review) snapshot.practiceKind = 'normal';
-  query = '';
+  listQueries.vocabulary = listQueries.review = '';
   vocabFilter = 'all';
-  listPage = 0;
 }
 
 function csvCell(value: string) {
@@ -296,12 +296,12 @@ function prepareStudyProgress() {
 }
 
 function nextReviewDeck(today: number) {
-  const current = dueReviews(progress, today)[0];
+  const current = dueReviews(progress, today, 1)[0];
   let selected = current ? deck.id : null;
   let lowestRecall = current ? recallEstimate(current, today) : Infinity;
   for (const [id, entry] of Object.entries(snapshot.decks)) {
     if (id === deck.id) continue;
-    const first = dueReviews(entry, today)[0];
+    const first = dueReviews(entry, today, 1)[0];
     if (!first) continue;
     const recall = recallEstimate(first, today);
     if (recall < lowestRecall) {
@@ -331,10 +331,8 @@ function updatePage(focusAnswer = false) {
   const localPage = hasKey(pageNames, route) ? route : 'home';
   const page = gre ? 'gre' : localPage;
   const moveFocus = !!currentPage && page !== currentPage;
-  if (gre || page !== currentPage) {
-    window.scrollTo(0, 0);
-    listPage = 0;
-  }
+  if (gre || page !== currentPage) window.scrollTo(0, 0);
+  if (moveFocus) stopPronunciation();
   currentPage = page;
   const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'admin-books' || page === 'library' || page === 'public-words' || page === 'public-banks';
   const personalLibrary = page === 'my-words' || page === 'my-banks';
@@ -592,6 +590,36 @@ function startNextLearning(now = Date.now()) {
   return beginLearning(snapshot, progress, deck, now, { range: { start: nextSection.start, end: nextSection.end } });
 }
 
+function startSprint(filtered?: readonly VocabularyWord[]) {
+  const today = dailyProgress(snapshot).date;
+  const difficult = new Set(progress.difficult);
+  const mistakes = new Set(progress.mistakes.map((mistake) => mistake.id));
+  const learned = new Set(progress.learnedToday?.date === today ? progress.learnedToday.ids : []);
+  const studied = new Set(progress.memory?.map((record) => record.id));
+  const all = Object.keys(progress.meanings).length
+    ? deck.eligible.map((word) => wordForPractice(progress, word)) : deck.eligible;
+  const learning = new Set(progress.learning?.items.filter((item) => item.stage !== 'mastered').map((item) => item.id));
+  const pools = [
+    { label: '待巩固', words: all.filter((word) => difficult.has(word.id)) },
+    { label: '今日学会', words: all.filter((word) => learned.has(word.id)) },
+    { label: '错题本', words: all.filter((word) => mistakes.has(word.id)) },
+    { label: '学习中', words: all.filter((word) => learning.has(word.id)) },
+    { label: '尚未学会', words: all.filter((word) => !studied.has(word.id)) },
+    { label: '当前词库', words: all },
+  ];
+  if (filtered) pools.unshift({ label: '当前筛选结果', words: filtered.filter((word) => word.keys.size) });
+  return openSprint(view, pools, (word, known) => {
+    const wasDifficult = difficult.has(word.id);
+    if (wasDifficult === !known) return;
+    if (known) difficult.delete(word.id);
+    else difficult.add(word.id);
+    progress.difficult = [...difficult];
+    persist();
+    const count = view.querySelector('#sprint-count');
+    if (count) count.textContent = `待巩固 ${difficult.size} 词`;
+  });
+}
+
 function renderWords() {
   const plan = snapshot.plan;
   if (!plan) return renderPlanSettings(true);
@@ -655,6 +683,9 @@ function renderWords() {
         <button class="outline-button" type="button" data-action="quiz" ${learned.size ? '' : 'disabled'}>${tested >= learned.size && learned.size ? '查看检测结果' : tested ? '继续检测' : '开始检测'}</button>
       </section>
     </div>
+    <section class="sprint-entry"><div><h2>闪卡快练</h2>
+      <p>看英想中、看中想英或听音回忆 · <span id="sprint-count">待巩固 ${progress.difficult.length} 词</span></p></div>
+      <button class="outline-button" id="start-sprint" type="button">开始快练</button></section>
     <section class="checkin-banner${checkin.existing ? ' is-checked' : checkin.eligible ? ' is-ready' : ''}" aria-labelledby="words-checkin-label">
       <span class="checkin-icon">${icon('check')}</span>
       <div class="checkin-banner-copy">
@@ -694,6 +725,7 @@ function renderWords() {
       <div class="unit-grid" id="unit-grid"></div>
     </section>
   </div>`;
+  element(view, '#start-sprint').onclick = () => startSprint();
   const stats = studyStatsSummary(now);
   element(view, '#stat-days').textContent = `${stats.studyDays} 天`;
   element(view, '#stat-streak').textContent = `${stats.streak} 天`;
@@ -842,8 +874,9 @@ function renderPlanSettings(first: boolean) {
         <input id="repetitions" type="number" value="${plan.repetitions ?? PLAN_DEFAULTS.repetitions}" min="1" max="${PLAN_LIMITS.repetitions}" step="1" required aria-describedby="repetitions-hint"></div>
       <div class="plan-field"><div><label for="unit-size">每板块词数</label><p id="unit-size-hint">按该数量把词库分成若干学习板块，可直接选择背诵后面的板块。</p></div>
         <input id="unit-size" type="number" value="${plan.unitSize ?? PLAN_DEFAULTS.unitSize}" min="${PLAN_LIMITS.minUnitSize}" max="${PLAN_LIMITS.unitSize}" step="1" required aria-describedby="unit-size-hint"></div>
-      <div class="plan-field"><div><label for="default-mode">默认答题方式</label><p id="default-mode-hint">开始新一轮时使用。作答前仍可在练习中切换。</p></div>
-        <select id="default-mode" name="mode" aria-describedby="default-mode-hint"><option value="text">中文输入</option><option value="choice">选择释义</option></select></div>
+      <div class="plan-field"><div><label for="default-mode">默认答题方式</label><p id="default-mode-hint">闪卡先回想再自评，计入学习与复习。今日检测默认使用中文输入或选择题。</p></div>
+        <select id="default-mode" name="mode" aria-describedby="default-mode-hint"><option value="text">中文输入</option><option value="choice">选择释义</option>
+          ${Object.entries(cardLabels).map(([id, label]) => `<option value="${id}">闪卡 · ${label}</option>`).join('')}</select></div>
       <p class="plan-time" id="plan-time"></p>
       <p id="plan-error" class="answer-error" role="alert"></p>
       <div class="plan-actions"><a class="text-button" href="#${first ? 'home' : 'words'}">${first ? '返回首页' : '取消'}</a>
@@ -901,6 +934,7 @@ function activePrompt() {
 }
 
 function renderCompletion(title: string, detail: string, actions = '<a class="primary-button" href="#words">返回背单词</a>') {
+  stopPronunciation();
   view.innerHTML = `<div class="practice-page"><div class="exercise completion">
     <h1 id="completion-title" tabindex="-1">${title}</h1><p>${detail}</p>
     <div class="answer-actions">${actions}</div>
@@ -954,6 +988,7 @@ function renderPractice(focusAnswer = false) {
       element(view, '#definition').append(...definitionLines(word));
       const remember = element(view, '[data-action="remember"]');
       remember.addEventListener('click', () => {
+        stopPronunciation();
         rememberWord(batch, item, Date.now());
         persist();
         renderPractice(true);
@@ -1013,10 +1048,23 @@ function renderPractice(focusAnswer = false) {
 function setPromptTitle(word: VocabularyWord) {
   const title = element(view, '#word');
   title.textContent = word.term;
+  attachPronunciation(title, word.term);
   title.style.setProperty('--word-length', String(Math.max(1, word.term.length)));
 }
 
 function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlow, status: string, candidates: VocabularyWord[], focusAnswer: boolean) {
+  if (isCardMode(round.mode) && flow !== 'quiz' && !round.feedback) {
+    const mode = round.mode === 'listen' && (!window.speechSynthesis || !window.SpeechSynthesisUtterance) ? 'card' : round.mode;
+    view.innerHTML = `<div class="practice-page practice-${flow}"><div class="exercise">
+      <p class="practice-stage">${cardLabels[mode]} · ${status}</p><div class="recall-card"></div></div>
+      ${renderPracticeOptions(round, flow)}</div>`;
+    mountCard(element(view, '.recall-card'), word, mode, (known) => {
+      if (activePrompt() !== round || round.feedback) return;
+      round.feedback = { source: 'card', automatic: false, manual: known, selected: null };
+      moveToNext();
+    });
+    return;
+  }
   if (round.mode === 'choice' && round.choices === null && !round.feedback) {
     round.choices = makeChoices(word, candidates);
     persist();
@@ -1065,18 +1113,17 @@ function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlo
 }
 
 function renderPracticeOptions(round: StudyRound, flow: WordFlow) {
-  const canSpeak = flow !== 'quiz' && 'speechSynthesis' in window;
-  if (round.feedback && !canSpeak) return '';
+  if (round.feedback) return '';
   return `<footer class="practice-footer"><details class="practice-options">
     <summary>练习选项</summary>
     <div class="practice-options-panel">
-      ${round.feedback ? '' : `<div class="practice-option-actions" role="group" aria-label="答题方式">
+      <div class="practice-option-actions" role="group" aria-label="答题方式">
         <button type="button" data-mode="text" aria-pressed="${round.mode === 'text'}">${icon('practice')}中文输入</button>
         <button type="button" data-mode="choice" aria-pressed="${round.mode === 'choice'}">${icon('grid')}选择释义</button>
+      </div>
+      ${flow === 'quiz' ? '' : `<div class="practice-option-actions" role="group" aria-label="闪卡自评">
+        ${Object.entries(cardLabels).map(([id, label]) => `<button type="button" data-mode="${id}" aria-pressed="${round.mode === id}">${label}</button>`).join('')}
       </div>`}
-      ${canSpeak ? `<div class="practice-option-actions">
-        <button type="button" data-action="speak">${icon('volume')}播放发音</button>
-      </div>` : ''}
     </div>
   </details></footer>`;
 }
@@ -1157,7 +1204,7 @@ function definitionLines(word: VocabularyWord) {
 }
 
 function focusPractice() {
-  const target = view.querySelector<HTMLElement>('#answer, [data-action="next"], [data-action="remember"], [data-choice]:not(:disabled)') ?? view.querySelector<HTMLElement>('#word');
+  const target = view.querySelector<HTMLElement>('.card-flip:not([hidden]), .card-back:not([hidden]) .card-answer, #answer, [data-action="next"], [data-action="remember"], [data-choice]:not(:disabled)') ?? view.querySelector<HTMLElement>('#word');
   target?.focus();
 }
 
@@ -1177,11 +1224,13 @@ function selectChoice(index: number) {
 
 function renderList(page: string) {
   const review = page === 'review';
-  const due = review ? reviewLoad(snapshot.decks, studyDay(dailyProgress(snapshot).date)).due : 0;
+  const today = studyDay(dailyProgress(snapshot).date);
+  const due = review ? reviewLoad(snapshot.decks, today).due : 0;
   const canReview = review && due > 0 && dailyAllowance(snapshot, 'review') > 0;
   view.innerHTML = `<div class="list-page">
     <div class="page-intro"><div><h1>${review ? '错题本' : '词库'}</h1><p class="page-subtitle" id="list-summary"></p></div>
       <div class="gre-actions">
+        <button class="outline-button" type="button" id="list-sprint">闪卡快练</button>
         <button class="outline-button" type="button" id="open-spelling">拼词挑战</button>
         <button class="outline-button" type="button" id="export-list-csv">${review ? '导出错题 CSV' : '导出词库 CSV'}</button>
         ${review ? canReview ? '<button class="primary-button" type="button" data-action="review">开始到期复习</button>' : '<a class="outline-button" href="#words">查看复习计划</a>' : '<button class="outline-button" type="button" data-action="import">导入词库</button>'}
@@ -1189,7 +1238,7 @@ function renderList(page: string) {
     </div>
     <div class="list-controls">
       <label class="control search-control"><span class="field-label">搜索${review ? '错题' : '词库'}</span><span class="search-input">${icon('search')}<input id="search" type="search" placeholder="输入英文或中文"></span></label>
-      ${review ? '' : '<label class="control"><span class="field-label">筛选状态</span><select id="vocab-filter"><option value="all">全部单词</option><option value="unlearned">未学习</option><option value="due">今日待复习</option><option value="mistake">错题</option><option value="custom">有个人释义</option></select></label><label class="control"><span class="field-label">当前词库</span><select id="deck-select"></select></label>'}
+      ${review ? '' : '<label class="control"><span class="field-label">筛选状态</span><select id="vocab-filter"><option value="all">全部单词</option><option value="unlearned">未学习</option><option value="learning">学习中</option><option value="learned">已学会</option><option value="due">今日待复习</option><option value="mistake">错题</option><option value="difficult">快练待巩固</option><option value="custom">有个人释义</option></select></label><label class="control"><span class="field-label">当前词库</span><select id="deck-select"></select></label>'}
     </div>
     <div id="list-results"></div>
   </div>`;
@@ -1197,24 +1246,38 @@ function renderList(page: string) {
     ? `${deck.name} · ${progress.mistakes.length} 个错题词`
     : `${deck.words.length.toLocaleString('zh-CN')} 个词 · ${deck.eligible.length.toLocaleString('zh-CN')} 个可练习`;
   const search = element<HTMLInputElement>(view, '#search');
-  search.value = query;
+  const list = review ? 'review' : 'vocabulary';
+  const results = element(view, '#list-results');
+  const byMistake = new Map(progress.mistakes.map((item) => [item.id, item]));
+  const memoryMap = new Map((progress.memory ?? []).map((item) => [item.id, item]));
+  const learningSet = new Set((progress.learning?.items ?? []).filter((item) => item.stage !== 'mastered').map((item) => item.id));
+  const source = review
+    ? [...progress.mistakes].sort((a, b) => b.lastAt - a.lastAt).map(({ id }) => deck.byId.get(id)).filter((word): word is VocabularyWord => !!word)
+    : deck.words;
+  let index = indexWords(source, progress);
+  let items: VocabularyWord[] = [];
+  search.value = listQueries[list];
   search.addEventListener('input', () => {
-    query = search.value;
-    listPage = 0;
-    renderRows();
+    listQueries[list] = search.value;
+    applyFilters();
   });
   const filterSelect = view.querySelector<HTMLSelectElement>('#vocab-filter');
   if (filterSelect) {
     filterSelect.value = vocabFilter;
     filterSelect.addEventListener('change', () => {
       vocabFilter = filterSelect.value as VocabFilter;
-      listPage = 0;
-      renderRows();
+      applyFilters();
     });
   }
-  element(view, '#open-spelling').onclick = () => openSpellingChallenge(view, filteredListItems(review));
+  let difficult = new Set(progress.difficult);
+  element(view, '#list-sprint').onclick = () => {
+    startSprint(items).addEventListener('close', () => {
+      difficult = new Set(progress.difficult);
+      if (!review && vocabFilter === 'difficult') applyFilters();
+    }, { once: true });
+  };
+  element(view, '#open-spelling').onclick = () => openSpellingChallenge(view, items);
   element(view, '#export-list-csv').addEventListener('click', () => {
-    const items = filteredListItems(review);
     if (!items.length) return;
     downloadVocabularyCsv(`${deck.name}-${review ? '错题' : '词库'}.csv`, items);
   });
@@ -1231,31 +1294,45 @@ function renderList(page: string) {
       view.querySelector<HTMLSelectElement>('#deck-select')?.focus({ preventScroll: true });
     });
   }
-  renderRows();
-}
+  function matchesStatus(word: VocabularyWord) {
+    const memory = memoryMap.get(word.id);
+    switch (vocabFilter) {
+      case 'unlearned': return !memory && !learningSet.has(word.id) && !!word.keys.size;
+      case 'learning': return learningSet.has(word.id);
+      case 'learned': return !!memory && !learningSet.has(word.id);
+      case 'due': return !!memory && memory.dueDay <= today;
+      case 'mistake': return byMistake.has(word.id);
+      case 'difficult': return difficult.has(word.id);
+      case 'custom': return Object.hasOwn(progress.meanings, word.id) && !!progress.meanings[word.id].length;
+      default: return true;
+    }
+  }
 
-function filteredListItems(review: boolean) {
-  const today = studyDay(dailyProgress(snapshot).date);
-  const byMistake = new Set(progress.mistakes.map((item) => item.id));
-  const memoryMap = new Map((progress.memory ?? []).map((item) => [item.id, item]));
-  const learningSet = new Set((progress.learning?.items ?? []).filter((item) => item.stage !== 'mastered').map((item) => item.id));
-  const source = review
-    ? [...progress.mistakes].sort((first, second) => second.lastAt - first.lastAt).map((item) => deck.byId.get(item.id))
-    : deck.words;
-  const searchTerm = query.trim().normalize('NFKC').toLowerCase();
-  return source
-    .filter((word): word is VocabularyWord => !!word)
-    .filter((word) => {
-      if (review) return true;
-      const mem = memoryMap.get(word.id);
-      if (vocabFilter === 'unlearned') return !mem && !learningSet.has(word.id) && !!word.keys.size;
-      if (vocabFilter === 'due') return !!mem && mem.dueDay <= today;
-      if (vocabFilter === 'mistake') return byMistake.has(word.id);
-      if (vocabFilter === 'custom') return Object.hasOwn(progress.meanings, word.id) && !!progress.meanings[word.id].length;
-      return true;
-    })
-    .map((word) => wordForPractice(progress, word))
-    .filter((word) => (word.id.includes(searchTerm) || word.lines.some((line) => line.normalize('NFKC').toLowerCase().includes(searchTerm))));
+  function applyFilters(pageIndex = 0) {
+    items = searchWords(index, search.value);
+    if (!review && vocabFilter !== 'all') items = items.filter(matchesStatus);
+    element<HTMLButtonElement>(view, '#export-list-csv').disabled = !items.length;
+    const canPractice = items.some((word) => word.senses.length);
+    element<HTMLButtonElement>(view, '#open-spelling').disabled = !canPractice;
+    element<HTMLButtonElement>(view, '#list-sprint').disabled = !canPractice;
+    if (items.length) {
+      showPage(results, items, pageIndex, (rows, current) => renderWordTable(rows, review, today, byMistake, memoryMap, learningSet, () => {
+        index = indexWords(source, progress);
+        applyFilters(current);
+      }));
+      return;
+    }
+    const emptyReview = review && !progress.mistakes.length;
+    results.innerHTML = `<p class="empty-state" role="status">${emptyReview ? '当前词库暂时没有错题。' : '没有找到匹配的单词。'}</p>
+      ${emptyReview ? '<a class="outline-button empty-link" href="#practice">返回练习</a>' : '<button class="outline-button empty-link" type="button">清除筛选</button>'}`;
+    results.querySelector('button')?.addEventListener('click', () => {
+      search.value = listQueries[list] = '';
+      if (filterSelect) filterSelect.value = vocabFilter = 'all';
+      applyFilters();
+      search.focus();
+    });
+  }
+  applyFilters();
 }
 
 function wordStatusText(word: VocabularyWord, today: number, memoryMap: ReadonlyMap<string, { dueDay: number }>, learningSet: ReadonlySet<string>) {
@@ -1268,30 +1345,14 @@ function wordStatusText(word: VocabularyWord, today: number, memoryMap: Readonly
   return `${diff} 天后复习`;
 }
 
-function renderRows() {
-  const review = currentPage === 'review';
-  const today = studyDay(dailyProgress(snapshot).date);
-  const byMistake = new Map(progress.mistakes.map((item) => [item.id, item]));
-  const memoryMap = new Map((progress.memory ?? []).map((item) => [item.id, item]));
-  const learningSet = new Set((progress.learning?.items ?? []).filter((item) => item.stage !== 'mastered').map((item) => item.id));
-  const items = filteredListItems(review);
-  element<HTMLButtonElement>(view, '#export-list-csv').disabled = !items.length;
-  element<HTMLButtonElement>(view, '#open-spelling').disabled = !items.some((word) => word.senses.length);
-  const results = element(view, '#list-results');
-  if (!items.length) {
-    results.innerHTML = `<p class="empty-state" role="status">${review && !progress.mistakes.length ? '当前词库暂时没有错题。' : '没有找到匹配的单词。'}</p>
-      ${review && !progress.mistakes.length ? '<a class="outline-button empty-link" href="#practice">返回练习</a>' : ''}`;
-    return;
-  }
-  const pages = Math.ceil(items.length / pageSize);
-  listPage = Math.max(0, Math.min(listPage, pages - 1));
-  const first = listPage * pageSize;
-  results.innerHTML = `<table class="word-table"><thead><tr><th scope="col">英文</th><th scope="col">中文释义与个人释义</th><th scope="col">${review ? '状态 / 错次' : '学习状态'}</th></tr></thead><tbody></tbody></table>
-    <footer class="list-footer"><span role="status">第 ${first + 1}–${Math.min(first + pageSize, items.length)} 个，共 ${items.length} 个</span>
-      <div class="pagination" aria-label="词库分页"><button class="outline-button" type="button" data-action="previous" ${listPage === 0 ? 'disabled' : ''}>上一页</button>
-      <button class="outline-button" type="button" data-action="more" ${listPage === pages - 1 ? 'disabled' : ''}>下一页</button></div></footer>`;
-  const body = element<HTMLTableSectionElement>(results, 'tbody');
-  for (const word of items.slice(first, first + pageSize)) {
+function renderWordTable(rows: readonly VocabularyWord[], review: boolean, today: number,
+  byMistake: ReadonlyMap<string, { count: number }>, memoryMap: ReadonlyMap<string, { dueDay: number }>,
+  learningSet: ReadonlySet<string>, refresh: () => void) {
+  const table = document.createElement('table');
+  table.className = 'word-table';
+  table.innerHTML = `<thead><tr><th scope="col">英文</th><th scope="col">中文释义与个人释义</th><th scope="col">${review ? '状态 / 错次' : '学习状态'}</th></tr></thead><tbody></tbody>`;
+  const body = element<HTMLTableSectionElement>(table, 'tbody');
+  for (const word of rows) {
     const baseWord = deck.byId.get(word.id) ?? word;
     const customList = Object.hasOwn(progress.meanings, word.id) ? progress.meanings[word.id] : [];
     const row = body.insertRow();
@@ -1325,7 +1386,7 @@ function renderRows() {
           if (nextList.length) progress.meanings[word.id] = nextList;
           else delete progress.meanings[word.id];
           persist();
-          renderRows();
+          refresh();
         });
         chip.append(text, del);
         customWrap.append(chip);
@@ -1356,7 +1417,7 @@ function renderRows() {
         if (word.keys.has(normalizeAnswer(cleaned))) { err.textContent = '该释义已存在。'; return; }
         progress.meanings = { ...progress.meanings, [word.id]: [...customList, cleaned] };
         persist();
-        renderRows();
+        refresh();
       });
       addWrap.append(toggleBtn, inlineForm);
       defCell.append(addWrap);
@@ -1366,6 +1427,7 @@ function renderRows() {
     const statusText = wordStatusText(baseWord, today, memoryMap, learningSet);
     statusCell.textContent = review ? `${statusText} · 错 ${byMistake.get(word.id)?.count ?? 0} 次` : statusText;
   }
+  return table;
 }
 
 function changeMode(mode: AnswerMode) {
@@ -1376,6 +1438,7 @@ function changeMode(mode: AnswerMode) {
     focusPractice();
     return;
   }
+  stopPronunciation();
   round.mode = mode;
   if (wordFlow() === 'learn' && progress.learning) progress.learning.mode = mode;
   persist();
@@ -1397,7 +1460,10 @@ function moveToNext() {
   } else if (flow === 'review') {
     changed = settleDailyQuestion(snapshot, progress, 'review', round.id, round.results.length, now);
   }
-  if (changed) persist();
+  if (changed) {
+    stopPronunciation();
+    persist();
+  }
   updateSidebar();
   renderPractice(true);
 }
@@ -1448,16 +1514,6 @@ document.addEventListener('fullscreenchange', () => {
 const actions = {
   show: () => showFeedback(activePrompt(), { source: 'shown', automatic: false, manual: null, selected: null }),
   next: moveToNext,
-  speak: () => {
-    const word = view.querySelector<HTMLElement>('#word')?.textContent;
-    if (!word) return;
-    const speech = new SpeechSynthesisUtterance(word);
-    speech.lang = 'en-US';
-    speechSynthesis.cancel();
-    speechSynthesis.speak(speech);
-    element<HTMLDetailsElement>(view, '.practice-options').open = false;
-    focusPractice();
-  },
   normal: () => {
     if (!snapshot.plan) return navigate('words');
     snapshot.practiceKind = 'normal';
@@ -1486,23 +1542,13 @@ const actions = {
     navigate('practice', true);
   },
   import: openImport,
-  previous: () => turnListPage(-1),
-  more: () => turnListPage(1),
 };
-
-function turnListPage(direction: number) {
-  listPage += direction;
-  renderRows();
-  const action = direction > 0 ? 'more' : 'previous';
-  const target = view.querySelector<HTMLButtonElement>(`[data-action="${action}"]:not(:disabled)`) ?? view.querySelector<HTMLButtonElement>('.pagination button:not(:disabled)');
-  target?.focus();
-}
 
 view.addEventListener('click', (event) => {
   const control = event.target instanceof Element ? event.target.closest('button') : null;
   if (!control || event.detail > 1) return;
   const { mode, choice, judge, action } = control.dataset;
-  if (mode === 'text' || mode === 'choice') changeMode(mode);
+  if (isAnswerMode(mode)) changeMode(mode);
   else if (choice !== undefined) selectChoice(Number(choice));
   else if (judge !== undefined) {
     const feedback = activePrompt()?.feedback;
@@ -1578,7 +1624,7 @@ window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(
 function refreshDailyView() {
   if (!initialized || composing || document.querySelector('dialog[open]')) return;
   const greHub = activeRoute === 'gre';
-  const wordsDailyPage = snapshot.plan && ['words', 'practice', 'quiz', 'review'].includes(currentPage);
+  const wordsDailyPage = snapshot.plan && ['words', 'practice', 'quiz', 'review', 'vocabulary'].includes(currentPage);
   if ((!greHub && !wordsDailyPage && currentPage !== 'home') || dailyProgress(snapshot).date === visibleDate) return;
   if (greHub) greMount?.abort();
   updatePage();
