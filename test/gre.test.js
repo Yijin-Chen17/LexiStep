@@ -1,4 +1,4 @@
-import { practiceReport } from '../client/src/gre/practice/report.ts';
+import { practiceReport, reviewNeighbors } from '../client/src/gre/practice/report.ts';
 import { questionQueue } from '../client/src/gre/practice/queue.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -217,4 +217,15 @@ test('round reports keep skipped, incorrect, over-target and historical question
   assert.equal(report.byType.get(questions.get(c).type).answered, 0);
   assert.deepEqual(practiceReport({ ...session, paceSeconds: undefined }, questions).slow, []);
   assert.deepEqual(practiceReport({ ...session, paceSeconds: -2 }, questions).slow, []);
+});
+
+test('report review skips unanswered questions in both directions without reopening a completed session', () => {
+  const session = { completed: true, queue: ['a', 'b', 'c', 'd', 'e'], index: 4,
+    answers: { b: { correct: false }, d: { correct: true } } };
+  const saved = structuredClone(session);
+  assert.equal(reviewNeighbors(session, -1).next, 1);
+  assert.deepEqual(reviewNeighbors(session, 1), { previous: -1, next: 3 });
+  assert.deepEqual(reviewNeighbors(session, 3), { previous: 1, next: -1 });
+  assert.deepEqual(session, saved);
+  assert.equal(reviewNeighbors({ ...session, answers: {} }, -1).next, -1);
 });

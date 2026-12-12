@@ -15,7 +15,7 @@ import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
 import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
-import { attachPronunciation, stopPronunciation } from './pronunciation.ts';
+import { attachPronunciation, canPronounce, stopPronunciation } from './pronunciation.ts';
 import { setupTheme } from './theme.ts';
 
 import type { AnswerMode, DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
@@ -876,7 +876,7 @@ function renderPlanSettings(first: boolean) {
         <input id="unit-size" type="number" value="${plan.unitSize ?? PLAN_DEFAULTS.unitSize}" min="${PLAN_LIMITS.minUnitSize}" max="${PLAN_LIMITS.unitSize}" step="1" required aria-describedby="unit-size-hint"></div>
       <div class="plan-field"><div><label for="default-mode">默认答题方式</label><p id="default-mode-hint">闪卡先回想再自评，计入学习与复习。今日检测默认使用中文输入或选择题。</p></div>
         <select id="default-mode" name="mode" aria-describedby="default-mode-hint"><option value="text">中文输入</option><option value="choice">选择释义</option>
-          ${Object.entries(cardLabels).map(([id, label]) => `<option value="${id}">闪卡 · ${label}</option>`).join('')}</select></div>
+          ${Object.entries(cardLabels).map(([id, label]) => `<option value="${id}" ${id === 'listen' && !canPronounce() ? 'disabled' : ''}>闪卡 · ${label}</option>`).join('')}</select></div>
       <p class="plan-time" id="plan-time"></p>
       <p id="plan-error" class="answer-error" role="alert"></p>
       <div class="plan-actions"><a class="text-button" href="#${first ? 'home' : 'words'}">${first ? '返回首页' : '取消'}</a>
@@ -888,6 +888,9 @@ function renderPlanSettings(first: boolean) {
   const form = element<HTMLFormElement>(view, '#plan-form');
   const mode = element<HTMLSelectElement>(form, '#default-mode');
   mode.value = plan.mode;
+  if (!canPronounce()) {
+    element(view, '#default-mode-hint').append(' 当前浏览器不支持听音，听音模式会自动使用看英想中。');
+  }
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const submit = element<HTMLButtonElement>(form, '[type="submit"]');
@@ -915,6 +918,7 @@ function renderPlanSettings(first: boolean) {
     if (account) accountWanted = accountSaved;
     if (form.isConnected) {
       navigate('words');
+      window.scrollTo(0, 0);
       const heading = element(view, '.hub-heading h1');
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
@@ -952,8 +956,12 @@ function renderPractice(focusAnswer = false) {
   visibleDate = day.date;
   composing = false;
   if (flow === 'learn') {
-    if (!plan.reviews || !dailyAllowance(snapshot, 'normal', now)) {
-      return renderCompletion('学习暂告一段落', plan.reviews ? '已达到今日新词目标。未完成的词会保留在当前批次。' : '复习上限为 0，已暂停新词学习。');
+    if (!plan.reviews) return renderCompletion('学习暂告一段落', '复习上限为 0，已暂停新词学习。');
+    if (!dailyAllowance(snapshot, 'normal', now)) {
+      const pending = progress.learning ? '未完成的词会保留在当前批次。' : '';
+      return renderCompletion('今日新词目标已完成', `今天已学会 ${day.normal} 个新词。${pending}`,
+        `${quizTerms(day.date).size ? '<a class="primary-button" href="#quiz">今日检测</a>' : ''}
+        <a class="outline-button" href="#words">返回背单词</a>`);
     }
     const batch = progress.learning;
     if (!batch) {
@@ -968,9 +976,15 @@ function renderPractice(focusAnswer = false) {
     const item = selectLearningWord(batch, now);
     if (!item) {
       const next = Math.min(...batch.items.filter((word) => word.stage !== 'mastered').map((word) => word.dueTime));
-      const seconds = Math.max(1, Math.ceil((next - now) / 1000));
-      renderCompletion('等待下一次回想', `下一题最多 ${seconds} 秒后出现。也可以返回首页，稍后继续。`);
-      learningTimer = window.setTimeout(() => renderPractice(true), Math.max(1, next - now));
+      renderCompletion('等待下一次回想', '下一题将在 <span id="recall-countdown"></span> 秒后出现。也可以返回首页，稍后继续。');
+      const countdown = element(view, '#recall-countdown');
+      function updateCountdown() {
+        const remaining = next - Date.now();
+        if (remaining <= 0) return renderPractice(true);
+        countdown.textContent = String(Math.ceil(remaining / 1000));
+        learningTimer = window.setTimeout(updateCountdown, remaining % 1000 || 1000);
+      }
+      updateCountdown();
       return;
     }
     const base = deck.byId.get(item.id);
@@ -1054,7 +1068,7 @@ function setPromptTitle(word: VocabularyWord) {
 
 function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlow, status: string, candidates: VocabularyWord[], focusAnswer: boolean) {
   if (isCardMode(round.mode) && flow !== 'quiz' && !round.feedback) {
-    const mode = round.mode === 'listen' && (!window.speechSynthesis || !window.SpeechSynthesisUtterance) ? 'card' : round.mode;
+    const mode = round.mode === 'listen' && !canPronounce() ? 'card' : round.mode;
     view.innerHTML = `<div class="practice-page practice-${flow}"><div class="exercise">
       <p class="practice-stage">${cardLabels[mode]} · ${status}</p><div class="recall-card"></div></div>
       ${renderPracticeOptions(round, flow)}</div>`;
@@ -1122,7 +1136,7 @@ function renderPracticeOptions(round: StudyRound, flow: WordFlow) {
         <button type="button" data-mode="choice" aria-pressed="${round.mode === 'choice'}">${icon('grid')}选择释义</button>
       </div>
       ${flow === 'quiz' ? '' : `<div class="practice-option-actions" role="group" aria-label="闪卡自评">
-        ${Object.entries(cardLabels).map(([id, label]) => `<button type="button" data-mode="${id}" aria-pressed="${round.mode === id}">${label}</button>`).join('')}
+        ${Object.entries(cardLabels).map(([id, label]) => `<button type="button" data-mode="${id}" ${id === 'listen' && !canPronounce() ? 'disabled' : ''} aria-pressed="${round.mode === id}">${label}</button>`).join('')}
       </div>`}
     </div>
   </details></footer>`;
@@ -1166,11 +1180,12 @@ function renderFeedback(feedback: WordFeedback, flow: WordFlow, canSave: boolean
     ? (feedback.automatic ? '匹配词库释义' : '未匹配词库释义')
     : (feedback.source === 'shown' ? '已查看释义，本题算错' : (feedback.automatic ? '选择正确' : '选择有误'));
   const effective = feedback.manual ?? feedback.automatic;
-  const status = feedback.automatic ? '' : 'is-wrong';
+  const status = effective ? '' : 'is-wrong';
+  const label = feedback.manual === null ? automaticLabel : effective ? '已手动判为正确' : '已手动判为错误';
   return `<section class="feedback ${status}" aria-labelledby="feedback-title">
-    <h3 class="feedback-title" id="feedback-title">${icon(feedback.source === 'shown' ? 'eye' : feedback.automatic ? 'check' : 'close')}${automaticLabel}</h3>
+    <h3 class="feedback-title" id="feedback-title">${icon(feedback.source === 'shown' ? 'eye' : effective ? 'check' : 'close')}${label}</h3>
     <p class="submitted-answer" id="submitted-answer" hidden></p>
-    ${flow !== 'quiz' || canJudge || feedback.source === 'shown' ? '<p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>' : ''}
+    ${flow !== 'quiz' || !feedback.automatic ? '<p class="definition-heading">词库释义</p><div class="definition" id="definition"></div>' : ''}
     <div class="feedback-actions">
       ${canJudge ? `<div class="judge" role="group" aria-label="人工判断">
         <p>本题判定 <strong>${effective ? '正确' : '错误'}</strong>${feedback.manual === null ? ' · 自动' : ' · 人工'}</p>
@@ -1462,6 +1477,7 @@ function moveToNext() {
   }
   if (changed) {
     stopPronunciation();
+    window.scrollTo(0, 0);
     persist();
   }
   updateSidebar();
@@ -1615,11 +1631,13 @@ document.addEventListener('click', (event) => {
   if (!link || !initialized || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   const route = link.getAttribute('href')!.slice(1);
-  if (route === 'practice') actions.normal(); else navigate(route);
+  if (route === 'practice') actions.normal();
+  else if (route === 'quiz') actions.quiz();
+  else navigate(route);
 });
 
-window.addEventListener('popstate', () => { activeRoute = typeof history.state?.route === 'string' ? history.state.route : 'home'; updatePage(activeRoute === 'practice'); });
-window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(1) || 'home'; history.replaceState({ route: activeRoute }, '', location.pathname + location.search); updatePage(activeRoute === 'practice'); });
+window.addEventListener('popstate', () => { activeRoute = typeof history.state?.route === 'string' ? history.state.route : 'home'; updatePage(activeRoute === 'practice' || activeRoute === 'quiz'); });
+window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(1) || 'home'; history.replaceState({ route: activeRoute }, '', location.pathname + location.search); updatePage(activeRoute === 'practice' || activeRoute === 'quiz'); });
 
 function refreshDailyView() {
   if (!initialized || composing || document.querySelector('dialog[open]')) return;

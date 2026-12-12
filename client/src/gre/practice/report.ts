@@ -45,3 +45,18 @@ export function practiceReport(session: GreSession, questions: ReadonlyMap<strin
   }
   return { byType, answered, correct: answered - wrong.length, wrong, slow };
 }
+
+// A report can include unanswered questions. Only explicit catch-up opens those for writing.
+export function reviewNeighbors(session: GreSession, index: number) {
+  let previous = -1;
+  let next = -1;
+  for (let i = 0; i < session.queue.length; i++) {
+    if (!session.answers?.[session.queue[i]]) continue;
+    if (i < index) previous = i;
+    if (i > index) {
+      next = i;
+      break;
+    }
+  }
+  return { previous, next };
+}

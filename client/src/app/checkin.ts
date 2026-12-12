@@ -332,7 +332,7 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       <div class="checkin-cert-top">
         <div>
           <span class="checkin-eyebrow">LEXISTEP · DAILY COMPLETION PROOF</span>
-          <h2 id="checkin-cert-title">学习完成证明</h2>
+          <h2 id="checkin-cert-title" tabindex="-1" autofocus>学习完成证明</h2>
           <p class="checkin-meta"></p>
         </div>
         <div class="checkin-seal" aria-hidden="true">

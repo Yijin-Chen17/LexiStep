@@ -1,7 +1,7 @@
 import type { CardMode } from '../../../shared/study-snapshot.ts';
 import type { VocabularyWord } from './vocabulary.ts';
 import { element } from '../dom.ts';
-import { attachPronunciation, stopPronunciation } from '../app/pronunciation.ts';
+import { attachPronunciation, canPronounce, stopPronunciation } from '../app/pronunciation.ts';
 import { randomItems, shuffle } from '../shuffle.ts';
 
 export const cardLabels = { card: '看英想中', reverse: '看中想英', listen: '听音回忆' } as const;
@@ -32,10 +32,10 @@ export function mountCard(root: HTMLElement, word: VocabularyWord, mode: CardMod
     const instruction = document.createElement('p');
     instruction.textContent = '听发音，回想单词和释义';
     cue.append(instruction);
-    attachPronunciation(instruction, word.term);
+    attachPronunciation(instruction, word.term, reveal);
   } else {
     cue.append(term);
-    attachPronunciation(term, word.term);
+    attachPronunciation(term, word.term, reveal);
   }
 
   reveal.onclick = () => {
@@ -70,6 +70,9 @@ export function mountCard(root: HTMLElement, word: VocabularyWord, mode: CardMod
     }
   };
   reveal.focus({ preventScroll: true });
+  if (reveal.getBoundingClientRect().bottom > window.innerHeight || root.closest('dialog')) {
+    reveal.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 export interface CardPool {
@@ -104,7 +107,7 @@ export function openSprint(host: HTMLElement, pools: CardPool[], saveRating: (wo
   element<HTMLButtonElement>(form, '[type="submit"]').disabled = source.selectedIndex < 0;
   for (const [key, label] of Object.entries(cardLabels)) {
     const option = new Option(label, key);
-    option.disabled = key === 'listen' && (!window.speechSynthesis || !window.SpeechSynthesisUtterance);
+    option.disabled = key === 'listen' && !canPronounce();
     direction.add(option);
   }
   element(dialog, '.dialog-heading button').onclick = () => dialog.close();

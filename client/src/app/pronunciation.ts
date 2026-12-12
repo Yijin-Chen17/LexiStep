@@ -21,11 +21,15 @@ export function stopPronunciation() {
   window.speechSynthesis.cancel();
 }
 
-export function attachPronunciation(title: HTMLElement, term: string) {
+export function canPronounce() {
+  return !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
+}
+
+export function attachPronunciation(title: HTMLElement, term: string, returnFocus?: HTMLElement) {
   const panel = document.createElement('div');
   panel.className = 'pronunciation';
   title.after(panel);
-  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+  if (!canPronounce()) {
     panel.textContent = '当前浏览器不支持语音朗读';
     return;
   }
@@ -72,7 +76,8 @@ export function attachPronunciation(title: HTMLElement, term: string) {
 
   play.onclick = () => {
     speak();
-    document.querySelector<HTMLInputElement>('#answer')?.focus({ preventScroll: true });
+    const target = returnFocus ?? document.querySelector<HTMLInputElement>('#answer');
+    if (!target?.hidden) target?.focus({ preventScroll: true });
   };
   toggle.onchange = () => {
     autoRead = toggle.checked;

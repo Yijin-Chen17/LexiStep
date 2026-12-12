@@ -1,4 +1,4 @@
-import { paceTarget, practiceReport } from './report.ts';
+import { paceTarget, practiceReport, reviewNeighbors } from './report.ts';
 import { questionQueue } from './queue.ts';
 import { randomGreId } from '../crypto.ts';
 import { COMPARISON_LABELS, gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
@@ -76,10 +76,11 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
   let sessionElapsedMs = session.elapsedMs ?? 0;
   let hidden = document.hidden;
   let lastTick = Date.now();
-  let timerPaused = false;
+  let timerPaused = true;
+  let reviewIndex: number | null = null;
 
   function currentQuestionId() {
-    return session.queue[session.index] ?? '';
+    return session.queue[reviewIndex ?? session.index] ?? '';
   }
 
   function tickClock() {
@@ -136,17 +137,30 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     void pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
   }
 
-  async function render() {
+  async function jumpTo(index: number) {
+    if (session.completed && session.answers?.[session.queue[index]]) {
+      reviewIndex = index;
+    } else {
+      tickClock();
+      session = await store.jumpTo(bank.bank_id, session, index, sessionElapsedMs);
+      reviewIndex = null;
+      syncProgressRemote();
+    }
+    await render();
+  }
+
+  async function render(submitted = false) {
+    const passageScroll = submitted ? view.querySelector('.gre-question-scroll')?.scrollTop ?? 0 : 0;
+    timerPaused = true;
     clearImages();
     if (signal.aborted) return;
     session = normalizeSession(session);
     const answers = session.answers ?? {};
-    const index = session.index;
+    const index = reviewIndex ?? session.index;
     const firstMissing = session.queue.findIndex((id) => !Object.hasOwn(answers, id));
-    const question = session.completed ? undefined : questions.get(session.queue[index]);
+    const question = session.completed && reviewIndex === null ? undefined : questions.get(session.queue[index]);
 
     if (!question) {
-      timerPaused = true;
       const { answered, correct, wrong, slow, byType } = practiceReport(session, questions);
       const pace = paceTarget(session.paceSeconds);
       const rows = [...byType].map(([type, stats]) => `<tr>
@@ -159,7 +173,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         ? `<button class="outline-button gre-checkin-btn" id="gre-completion-checkin" type="button">${checkin.checkedIn && !checkin.canRefresh ? '✓ 查看今日证明' : checkin.canRefresh ? '更新今日证明' : '★ 立即打卡 · 领取证明'}</button>`
         : '';
       view.innerHTML = `<section class="gre-practice gre-completion">
-        <h1>${firstMissing >= 0 ? '本轮练习报告' : '本轮练习完成'}</h1>
+        <h1 tabindex="-1">${firstMissing >= 0 ? '本轮练习报告' : '本轮练习完成'}</h1>
         <p>已答 ${answered} / ${session.queue.length} 题 · 答对 ${correct} 题 · 总用时 ${formatDuration(sessionElapsedMs)}</p>
         <p class="gre-field-error" role="alert"></p>
         <table class="gre-report">
@@ -167,15 +181,15 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
           <thead><tr><th>题型</th><th>已答 / 总题</th><th>正确率</th><th>平均用时</th>${pace ? '<th>超时</th>' : ''}</tr></thead>
           <tbody>${rows}</tbody>
         </table>
-        <div class="gre-completion-grid" aria-label="本轮题目回顾"></div>
         <div class="gre-actions">
           <a class="primary-button" href="#gre/bank/${bank.bank_id}">返回题库</a>
           ${firstMissing >= 0 ? `<button class="outline-button" id="gre-resume-unanswered">补答未做题（${session.queue.length - answered} 题）</button>` : ''}
           ${checkinButton}
           ${wrong.length ? `<button class="outline-button" id="gre-retry-wrong">重练本轮错题（${wrong.length} 题）</button>` : ''}
           ${slow.length ? `<button class="outline-button" id="gre-retry-slow">重练超时题（${slow.length} 题）</button>` : ''}
-          ${session.queue.length ? '<button class="outline-button" id="gre-review-first" type="button">回看题目</button>' : ''}
+          ${answered ? '<button class="outline-button" id="gre-review-first" type="button">回看题目</button>' : ''}
         </div>
+        <div class="gre-completion-grid" aria-label="本轮题目回顾"></div>
       </section>`;
       view.querySelector('#gre-completion-checkin')?.addEventListener('click', () => {
         checkin?.onCheckin();
@@ -187,13 +201,10 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         if (busy || signal.aborted) return;
         busy = true;
         try {
-          if (typeof target === 'number') {
-            session = await store.jumpTo(bank.bank_id, session, target, sessionElapsedMs);
-          } else {
-            if (firstMissing >= 0 && !window.confirm('开始新一轮会替换本轮报告，未答题将无法继续补答。继续吗？')) return;
-            session = await store.newSession(bank.bank_id, newRound(target, pace), session);
-            sessionElapsedMs = 0;
-          }
+          if (typeof target === 'number') return await jumpTo(target);
+          if (firstMissing >= 0 && !window.confirm('开始新一轮会替换本轮报告，未答题将无法继续补答。继续吗？')) return;
+          session = await store.newSession(bank.bank_id, newRound(target, pace), session);
+          sessionElapsedMs = 0;
           syncProgressRemote();
           await render();
         } catch (cause) {
@@ -220,13 +231,13 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         grid.append(btn);
       });
       view.querySelector('#gre-resume-unanswered')?.addEventListener('click', () => void revisit(firstMissing));
-      view.querySelector('#gre-review-first')?.addEventListener('click', () => void revisit(0));
+      view.querySelector('#gre-review-first')?.addEventListener('click', () => void revisit(reviewNeighbors(session, -1).next));
+      window.scrollTo(0, 0);
+      element(view, 'h1').focus({ preventScroll: true });
       return;
     }
 
     const feedback = answers[question.id] ?? null;
-    timerPaused = !!feedback;
-    lastTick = Date.now();
 
     const shared = question.material_ids.map((id) => {
       const material = materials.get(id);
@@ -244,7 +255,8 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
 
     const answeredCount = Object.keys(answers).length;
     const atEnd = index === session.queue.length - 1;
-    const nextLabel = !atEnd ? '下一题' : firstMissing >= 0 ? '补答未做题' : '完成本轮';
+    const review = reviewIndex === null ? null : reviewNeighbors(session, index);
+    const nextLabel = review ? (review.next >= 0 ? '下一题' : '返回报告') : !atEnd ? '下一题' : firstMissing >= 0 ? '补答未做题' : '完成本轮';
     const isStarred = starredIds.has(question.id);
     const activeSelection = feedback?.submitted ?? session.selections?.[question.id] ?? session.selection;
 
@@ -279,7 +291,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
             <p class="gre-field-error" role="alert"></p>
             <div class="gre-actions">
               <div class="gre-actions">
-                ${index > 0 ? '<button type="button" class="outline-button" id="gre-previous">上一题</button>' : ''}
+                ${(review ? review.previous >= 0 : index > 0) ? '<button type="button" class="outline-button" id="gre-previous">上一题</button>' : ''}
                 ${!feedback ? '<span class="gre-shortcut-hint">按 1–9 快选</span>' : ''}
               </div>
               <div class="gre-actions">
@@ -296,7 +308,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         <p class="gre-sheet-summary" id="gre-sheet-summary"></p>
         <div class="gre-sheet-grid" id="gre-sheet-grid"></div>
         <div class="dialog-actions gre-sheet-actions">
-          <button type="button" class="outline-button" id="gre-finish-session">结束本轮并查看报告</button>
+          <button type="button" class="outline-button" id="gre-finish-session">${review ? '返回报告' : '结束本轮并查看报告'}</button>
         </div>
       </dialog>
     </section>`;
@@ -420,12 +432,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
         if (idx === index) btn.setAttribute('aria-current', 'step');
         btn.addEventListener('click', () => {
           sheetDialog.close();
-          void act(async () => {
-            tickClock();
-            session = await store.jumpTo(bank.bank_id, session, idx, sessionElapsedMs);
-            syncProgressRemote();
-            await render();
-          });
+          void act(() => jumpTo(idx));
         });
         grid.append(btn);
       });
@@ -436,19 +443,18 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     element(sheetDialog, '#gre-finish-session').addEventListener('click', () => {
       sheetDialog.close();
       void act(async () => {
-        tickClock();
-        session = await store.finishSession(bank.bank_id, session, sessionElapsedMs);
-        syncProgressRemote();
+        if (review) reviewIndex = null;
+        else {
+          tickClock();
+          session = await store.finishSession(bank.bank_id, session, sessionElapsedMs);
+          syncProgressRemote();
+        }
         await render();
       });
     });
 
-    view.querySelector('#gre-previous')?.addEventListener('click', () => void act(async () => {
-      tickClock();
-      session = await store.jumpTo(bank.bank_id, session, index - 1, sessionElapsedMs);
-      syncProgressRemote();
-      await render();
-    }));
+    view.querySelector('#gre-previous')?.addEventListener('click', () =>
+      void act(() => jumpTo(review?.previous ?? index - 1)));
 
     view.querySelector('#gre-skip')?.addEventListener('click', () => void act(async () => {
       tickClock();
@@ -461,12 +467,16 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
       const status = element(view, '.gre-feedback strong');
       status.textContent = feedback.correct ? '回答正确' : '回答有误';
       status.className = feedback.correct ? 'gre-correct' : 'gre-field-error';
-      if (feedback.durationMs) {
+      if (feedback.durationMs !== undefined) {
         element(view, '.gre-feedback-time').textContent = `用时 ${formatDuration(feedback.durationMs)}`;
       }
       if (question.explanation) appendContent(element(view, '.gre-explanation'), question.explanation, urls);
       const next = element(view, '#gre-next');
       next.addEventListener('click', () => void act(async () => {
+        if (review) {
+          reviewIndex = review.next >= 0 ? review.next : null;
+          return render();
+        }
         tickClock();
         if (!atEnd) session = await store.advance(bank.bank_id, session, sessionElapsedMs);
         else if (firstMissing >= 0) session = await store.jumpTo(bank.bank_id, session, firstMissing, sessionElapsedMs);
@@ -492,10 +502,18 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
           session = result.session;
           if (result.recorded) onGreAttempt?.({ bankTitle: bank.title, correct, durationMs });
           syncProgressRemote();
-          await render();
+          await render(true);
         });
       });
     }
+    if (submitted) {
+      element(view, '.gre-question-scroll').scrollTop = passageScroll;
+      element(view, '.gre-feedback-head').scrollIntoView({ block: 'nearest' });
+    } else {
+      window.scrollTo(0, 0);
+    }
+    timerPaused = !!feedback;
+    lastTick = Date.now();
   }
 
   document.addEventListener('keydown', (event) => {
