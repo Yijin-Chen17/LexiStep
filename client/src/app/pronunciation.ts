@@ -3,7 +3,7 @@ import { pronunciationVoices, selectPronunciationVoice } from './pronunciation-v
 
 const catalogUrl = new URL('./pronunciation-recordings.json', import.meta.url);
 
-type Source = 'recording' | 'system';
+type Source = 'youdao' | 'recording' | 'system';
 type Recording = [media: string, file: string, artist: string, license: string, licensePath: string, accent: string];
 
 function readPreference(key: string) {
@@ -15,7 +15,11 @@ function writePreference(key: string, value: string) {
 }
 
 let autoRead = readPreference('autoRead') !== 'off';
-let source: Source = readPreference('pronunciationSource') === 'system' ? 'system' : 'recording';
+function preferredSource(value: string | null): Source {
+  return value === 'recording' || value === 'system' ? value : 'youdao';
+}
+
+let source = preferredSource(readPreference('pronunciationSource'));
 let voiceURI = readPreference('pronunciationVoice') ?? '';
 const speeds = [0.85, 1, 1.1];
 const savedRate = Number(readPreference('pronunciationRate'));
@@ -32,7 +36,7 @@ function loadCatalog() {
 }
 
 export function preloadPronunciation() {
-  if (source === 'recording' && typeof Audio === 'function') void loadCatalog();
+  if (source !== 'system' && typeof Audio === 'function') void loadCatalog();
 }
 
 function findRecording(term: string) {
@@ -97,13 +101,13 @@ function showSettings(panel: HTMLElement, term: string, preview: (source: Source
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="pronunciation-title">发音设置</h2>
     <button type="button" class="text-button" data-close>完成</button></div>
     <div class="pronunciation-fields">
-      <label>发音来源<select name="source"><option value="recording">优先真人录音</option>
-        <option value="system">仅用系统语音</option></select></label>
+      <label>发音来源<select name="source"><option value="youdao">优先有道词典</option>
+        <option value="recording">优先 Wikimedia 录音</option><option value="system">仅用系统语音</option></select></label>
       <label>系统音色<select name="voice"></select></label>
       <label>语速<select name="rate"><option value="0.85">慢速</option>
         <option value="1">原速</option><option value="1.1">稍快</option></select></label>
     </div>
-    <p class="pronunciation-help">真人录音从 Wikimedia Commons 加载。词库没有录音或播放失败时会使用系统语音。设置会自动保存到此浏览器。</p>
+    <p class="pronunciation-help">有道发音需要联网，播放时浏览器会向有道查询当前英文词。音频不可用时依次尝试 Wikimedia 录音和系统语音。设置会保存在此浏览器。</p>
     <p class="pronunciation-credit"></p>
     <div class="gre-actions"><button type="button" class="primary-button" data-preview>试听当前词</button></div>
     <p class="pronunciation-preview-status" role="status"></p>`;
@@ -130,13 +134,14 @@ function showSettings(panel: HTMLElement, term: string, preview: (source: Source
   function refreshSource() {
     const recording = findRecording(term);
     credit.replaceChildren();
-    credit.hidden = source !== 'recording';
+    credit.hidden = source === 'system' || (source === 'youdao' && !recording);
+    if (credit.hidden) return;
     if (!recording) {
       credit.textContent = '当前词暂无真人录音。';
       return;
     }
     const [, file, artist, license, licensePath] = recording;
-    credit.append(`录音作者 ${artist} · `);
+    credit.append(`${source === 'youdao' ? '备用录音作者' : '录音作者'} ${artist} · `);
     for (const [label, href] of [[license, `https://creativecommons.org${licensePath}`], ['查看原始录音', `https://commons.wikimedia.org${file}`]]) {
       const link = document.createElement('a');
       link.href = href;
@@ -157,7 +162,7 @@ function showSettings(panel: HTMLElement, term: string, preview: (source: Source
   sourceSelect.onchange = () => {
     stopPlayback();
     previewStatus.textContent = '';
-    source = sourceSelect.value === 'system' ? 'system' : 'recording';
+    source = preferredSource(sourceSelect.value);
     writePreference('pronunciationSource', source);
     refreshSource();
   };
@@ -223,65 +228,80 @@ export function attachPronunciation(title: HTMLElement, term: string, returnFocu
       if (id === playbackId) cancelPlayback = undefined;
     }
 
-    let recordingError = false;
+    let audioFailed = false;
     let gestureNeeded = false;
-    if (chosen === 'recording' && typeof Audio === 'function') {
+
+    async function tryAudio(url: string, mime: string, label: string, detail: string, fallback: Source) {
+      const audio = new Audio();
+      if (!audio.canPlayType(mime)) {
+        audioFailed = true;
+        return false;
+      }
+      audio.src = url;
+      audio.playbackRate = rate;
+      audio.onended = () => { if (isCurrent()) clear(); };
+
+      function stopAudio() {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        clear();
+      }
+      cancelPlayback = stopAudio;
+      let timeout: number | undefined;
+      try {
+        await Promise.race([
+          audio.play(),
+          new Promise<never>((_, reject) => {
+            timeout = window.setTimeout(() => reject(new Error('Audio loading timed out')), 2200);
+          }),
+        ]);
+        if (!isCurrent()) return false;
+        updateLabel(label, detail);
+        if (message !== status) message.textContent = `试听来源 · ${label}`;
+        if (!audio.ended) play.classList.add('is-playing');
+        audio.onerror = () => { if (isCurrent()) void speak(fallback, message); };
+        return true;
+      } catch (error) {
+        if (isCurrent()) {
+          audioFailed = true;
+          gestureNeeded ||= error instanceof DOMException && error.name === 'NotAllowedError';
+          stopAudio();
+        }
+        return false;
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+
+    if (chosen === 'youdao' && typeof Audio === 'function') {
+      const query = new URLSearchParams({ type: '0', audio: term.normalize('NFKC').trim() });
+      if (await tryAudio(`https://dict.youdao.com/dictvoice?${query}`, 'audio/mpeg', '有道词典', '有道词典单词发音', 'recording')) return;
+    }
+
+    if (isCurrent() && chosen !== 'system' && typeof Audio === 'function') {
       if (!catalog) await loadCatalog();
       if (!isCurrent()) return;
       const recording = findRecording(term);
       if (recording) {
         const [path, , artist, license, , accent] = recording;
-        const audio = new Audio();
         const mime = /\.(oga|ogg)$/i.test(path) ? 'audio/ogg' : /\.wav$/i.test(path) ? 'audio/wav' : 'audio/mpeg';
-        if (audio.canPlayType(mime)) {
-          audio.src = `https://upload.wikimedia.org${path}`;
-          audio.playbackRate = rate;
-          audio.onended = () => { if (isCurrent()) clear(); };
-          const stopAudio = () => {
-            audio.onended = null;
-            audio.onerror = null;
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.load();
-            clear();
-          };
-          cancelPlayback = stopAudio;
-          let timeout: number | undefined;
-          try {
-            await Promise.race([
-              audio.play(),
-              new Promise<never>((_, reject) => {
-                timeout = window.setTimeout(() => reject(new Error('Audio loading timed out')), 2200);
-              }),
-            ]);
-            if (!isCurrent()) return;
-            const accentName: Record<string, string> = { us: '美式', uk: '英式', au: '澳式', ca: '加式' };
-            updateLabel(accentName[accent] ? `真人录音 · ${accentName[accent]}` : '真人录音', `${artist} · ${license} · Wikimedia Commons`);
-            if (message !== status) message.textContent = '试听来源 · 真人录音';
-            if (!audio.ended) play.classList.add('is-playing');
-            audio.onerror = () => { if (isCurrent()) void speak('system', message); };
-            return;
-          } catch (error) {
-            if (!isCurrent()) return;
-            recordingError = true;
-            gestureNeeded = error instanceof DOMException && error.name === 'NotAllowedError';
-            stopAudio();
-          } finally {
-            window.clearTimeout(timeout);
-          }
-        } else {
-          recordingError = true;
-        }
+        const accentName: Record<string, string> = { us: '美式', uk: '英式', au: '澳式', ca: '加式' };
+        const label = accentName[accent] ? `真人录音 · ${accentName[accent]}` : '真人录音';
+        if (await tryAudio(`https://upload.wikimedia.org${path}`, mime, label, `${artist} · ${license} · Wikimedia Commons`, 'system')) return;
       }
     }
 
+    if (!isCurrent()) return;
     const voiceList = waitForVoices();
     const voices = Array.isArray(voiceList) ? voiceList : await voiceList;
     if (!isCurrent()) return;
     const voice = selectPronunciationVoice(voices, voiceURI);
     if (!voice) {
       message.textContent = gestureNeeded ? '请点「播放发音」启用音频。'
-        : recordingError ? '真人录音暂不可用，也没有找到英语音色。'
+        : audioFailed ? '在线音频暂不可用，也没有找到英语音色。'
         : '没有可用的发音。可在设备设置中添加英语语音。';
       return;
     }
@@ -293,7 +313,7 @@ export function attachPronunciation(title: HTMLElement, term: string, returnFocu
       utterance.rate = rate;
       utterance.onstart = () => {
         if (!isCurrent()) return;
-        updateLabel(recordingError ? '系统语音 · 录音暂不可用' : '系统语音', `${voice.name} · ${voice.lang}`);
+        updateLabel(audioFailed ? '系统语音 · 在线音频暂不可用' : '系统语音', `${voice.name} · ${voice.lang}`);
         if (message !== status) message.textContent = `试听音色 · ${voice.name}`;
         play.classList.add('is-playing');
       };
