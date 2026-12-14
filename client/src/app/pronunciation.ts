@@ -1,28 +1,188 @@
 import { element } from '../dom.ts';
+import { pronunciationVoices, selectPronunciationVoice } from './pronunciation-voices.ts';
 
-const preference = 'lexistep.autoRead';
-let autoRead = true;
-try { autoRead = localStorage.getItem(preference) !== 'off'; } catch { /* Use the in-memory preference. */ }
+const catalogUrl = new URL('./pronunciation-recordings.json', import.meta.url);
 
-let active: SpeechSynthesisUtterance | undefined;
-let playingButton: HTMLButtonElement | undefined;
+type Source = 'recording' | 'system';
+type Recording = [media: string, file: string, artist: string, license: string, licensePath: string, accent: string];
+
+function readPreference(key: string) {
+  try { return localStorage.getItem(`lexistep.${key}`); } catch { return null; }
+}
+
+function writePreference(key: string, value: string) {
+  try { localStorage.setItem(`lexistep.${key}`, value); } catch { /* Keep the in-memory preference. */ }
+}
+
+let autoRead = readPreference('autoRead') !== 'off';
+let source: Source = readPreference('pronunciationSource') === 'system' ? 'system' : 'recording';
+let voiceURI = readPreference('pronunciationVoice') ?? '';
+const speeds = [0.85, 1, 1.1];
+const savedRate = Number(readPreference('pronunciationRate'));
+let rate = speeds.includes(savedRate) ? savedRate : 1;
+
+let catalog: Record<string, Recording> | undefined;
+let catalogReady: Promise<void> | undefined;
+
+function loadCatalog() {
+  return catalogReady ??= fetch(catalogUrl).then((response) => {
+    if (!response.ok) throw new Error('Unable to load pronunciation catalog');
+    return response.json();
+  }).then((data) => { catalog = data; }).catch(() => { catalogReady = undefined; });
+}
+
+export function preloadPronunciation() {
+  if (source === 'recording' && typeof Audio === 'function') void loadCatalog();
+}
+
+function findRecording(term: string) {
+  const id = term.normalize('NFKC').toLowerCase();
+  return catalog && Object.hasOwn(catalog, id) ? catalog[id] : undefined;
+}
+
+function canSpeak() {
+  return !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
+}
+
+export function canPronounce() {
+  return typeof Audio === 'function' || canSpeak();
+}
+
+function englishVoices() {
+  return canSpeak() ? pronunciationVoices(window.speechSynthesis.getVoices()) : [];
+}
+
+let loadingVoices: Promise<SpeechSynthesisVoice[]> | undefined;
+
+function waitForVoices() {
+  const voices = englishVoices();
+  if (voices.length || !canSpeak()) return voices;
+  return loadingVoices ??= new Promise((resolve) => {
+    const synth = window.speechSynthesis;
+    function finish() {
+      window.clearTimeout(timer);
+      synth.removeEventListener('voiceschanged', onChange);
+      loadingVoices = undefined;
+      resolve(englishVoices());
+    }
+    function onChange() {
+      if (englishVoices().length) finish();
+    }
+    const timer = window.setTimeout(finish, 600);
+    synth.addEventListener('voiceschanged', onChange);
+  });
+}
+
+
 let currentTerm = '';
+let playbackId = 0;
+let cancelPlayback: (() => void) | undefined;
 
-function clearPlayback() {
-  active = undefined;
-  playingButton?.classList.remove('is-playing');
-  playingButton = undefined;
+function stopPlayback() {
+  playbackId++;
+  const cancel = cancelPlayback;
+  cancelPlayback = undefined;
+  cancel?.();
 }
 
 export function stopPronunciation() {
   currentTerm = '';
-  if (!active) return;
-  clearPlayback();
-  window.speechSynthesis.cancel();
+  stopPlayback();
 }
 
-export function canPronounce() {
-  return !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
+function showSettings(panel: HTMLElement, term: string, preview: (source: Source, status: HTMLElement) => void) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'pronunciation-settings';
+  dialog.setAttribute('aria-labelledby', 'pronunciation-title');
+  dialog.innerHTML = `<div class="dialog-heading"><h2 id="pronunciation-title">发音设置</h2>
+    <button type="button" class="text-button" data-close>完成</button></div>
+    <div class="pronunciation-fields">
+      <label>发音来源<select name="source"><option value="recording">优先真人录音</option>
+        <option value="system">仅用系统语音</option></select></label>
+      <label>系统音色<select name="voice"></select></label>
+      <label>语速<select name="rate"><option value="0.85">慢速</option>
+        <option value="1">原速</option><option value="1.1">稍快</option></select></label>
+    </div>
+    <p class="pronunciation-help">真人录音从 Wikimedia Commons 加载。词库没有录音或播放失败时会使用系统语音。设置会自动保存到此浏览器。</p>
+    <p class="pronunciation-credit"></p>
+    <div class="gre-actions"><button type="button" class="primary-button" data-preview>试听当前词</button></div>
+    <p class="pronunciation-preview-status" role="status"></p>`;
+  const sourceSelect = element<HTMLSelectElement>(dialog, '[name="source"]');
+  const voiceSelect = element<HTMLSelectElement>(dialog, '[name="voice"]');
+  const speedSelect = element<HTMLSelectElement>(dialog, '[name="rate"]');
+  const listen = element<HTMLButtonElement>(dialog, '[data-preview]');
+  const credit = element(dialog, '.pronunciation-credit');
+  const previewStatus = element(dialog, '.pronunciation-preview-status');
+  function selectPreview(chosen: Source) {
+    preview(chosen, previewStatus);
+  }
+
+  function refreshVoices() {
+    const voices = englishVoices();
+    const preferred = selectPronunciationVoice(voices, voiceURI);
+    voiceSelect.replaceChildren(new Option(preferred ? `自动选择（${preferred.name}）` : '自动选择', ''));
+    for (const voice of voices) voiceSelect.add(new Option(`${voice.name} · ${voice.lang}`, voice.voiceURI));
+    voiceSelect.value = voices.some((voice) => voice.voiceURI === voiceURI) ? voiceURI : '';
+    voiceSelect.disabled = !voices.length;
+    if (!voices.length) voiceSelect.options[0].text = '暂未找到英语音色';
+  }
+
+  function refreshSource() {
+    const recording = findRecording(term);
+    credit.replaceChildren();
+    credit.hidden = source !== 'recording';
+    if (!recording) {
+      credit.textContent = '当前词暂无真人录音。';
+      return;
+    }
+    const [, file, artist, license, licensePath] = recording;
+    credit.append(`录音作者 ${artist} · `);
+    for (const [label, href] of [[license, `https://creativecommons.org${licensePath}`], ['查看原始录音', `https://commons.wikimedia.org${file}`]]) {
+      const link = document.createElement('a');
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = label;
+      credit.append(link, ' ');
+    }
+  }
+
+  sourceSelect.value = source;
+  speedSelect.value = String(rate);
+  refreshVoices();
+  refreshSource();
+  void loadCatalog().then(() => { if (dialog.open) refreshSource(); });
+  const synth = canSpeak() ? window.speechSynthesis : undefined;
+  synth?.addEventListener('voiceschanged', refreshVoices);
+  sourceSelect.onchange = () => {
+    stopPlayback();
+    previewStatus.textContent = '';
+    source = sourceSelect.value === 'system' ? 'system' : 'recording';
+    writePreference('pronunciationSource', source);
+    refreshSource();
+  };
+  voiceSelect.onchange = () => {
+    stopPlayback();
+    voiceURI = voiceSelect.value;
+    writePreference('pronunciationVoice', voiceURI);
+    // Preview the selected system voice even when recordings take priority.
+    selectPreview('system');
+  };
+  speedSelect.onchange = () => {
+    stopPlayback();
+    previewStatus.textContent = '';
+    rate = Number(speedSelect.value);
+    writePreference('pronunciationRate', speedSelect.value);
+  };
+  listen.onclick = () => selectPreview(source);
+  element(dialog, '[data-close]').onclick = () => dialog.close();
+  dialog.addEventListener('close', () => {
+    stopPlayback();
+    synth?.removeEventListener('voiceschanged', refreshVoices);
+    dialog.remove();
+  }, { once: true });
+  panel.append(dialog);
+  dialog.showModal();
 }
 
 export function attachPronunciation(title: HTMLElement, term: string, returnFocus?: HTMLElement) {
@@ -30,66 +190,150 @@ export function attachPronunciation(title: HTMLElement, term: string, returnFocu
   panel.className = 'pronunciation';
   title.after(panel);
   if (!canPronounce()) {
-    panel.textContent = '当前浏览器不支持语音朗读';
+    panel.textContent = '当前浏览器不支持音频播放或系统朗读';
     return;
   }
-  panel.innerHTML = `<button type="button" class="text-button"><svg aria-hidden="true"><use href="#i-volume"/></svg>播放发音</button>
-    <label><input type="checkbox">自动朗读</label><span role="status"></span>`;
-  const play = element<HTMLButtonElement>(panel, 'button');
+  panel.innerHTML = `<button type="button" class="text-button" data-play><svg aria-hidden="true"><use href="#i-volume"/></svg>播放发音</button>
+    <label><input type="checkbox">自动朗读</label>
+    <button type="button" class="text-button pronunciation-options" data-settings>发音设置</button>
+    <span class="pronunciation-source" hidden></span><span role="status" class="pronunciation-status"></span>`;
+  const play = element<HTMLButtonElement>(panel, '[data-play]');
   const toggle = element<HTMLInputElement>(panel, 'input');
-  const status = element(panel, '[role="status"]');
+  const status = element(panel, '.pronunciation-status');
+  const sourceLabel = element(panel, '.pronunciation-source');
   toggle.checked = autoRead;
+  preloadPronunciation();
 
-  function speak() {
-    stopPronunciation();
+  function updateLabel(label: string, title = '') {
+    sourceLabel.textContent = label;
+    sourceLabel.title = title;
+    sourceLabel.hidden = !label;
+  }
+
+  async function speak(chosen: Source = source, message = status) {
+    stopPlayback();
     currentTerm = term;
-    status.textContent = '';
+    const id = playbackId;
+    const isCurrent = () => id === playbackId && panel.isConnected;
+    message.textContent = '';
+    updateLabel('');
+
+    function clear() {
+      play.classList.remove('is-playing');
+      if (id === playbackId) cancelPlayback = undefined;
+    }
+
+    let recordingError = false;
+    let gestureNeeded = false;
+    if (chosen === 'recording' && typeof Audio === 'function') {
+      if (!catalog) await loadCatalog();
+      if (!isCurrent()) return;
+      const recording = findRecording(term);
+      if (recording) {
+        const [path, , artist, license, , accent] = recording;
+        const audio = new Audio();
+        const mime = /\.(oga|ogg)$/i.test(path) ? 'audio/ogg' : /\.wav$/i.test(path) ? 'audio/wav' : 'audio/mpeg';
+        if (audio.canPlayType(mime)) {
+          audio.src = `https://upload.wikimedia.org${path}`;
+          audio.playbackRate = rate;
+          audio.onended = () => { if (isCurrent()) clear(); };
+          const stopAudio = () => {
+            audio.onended = null;
+            audio.onerror = null;
+            audio.pause();
+            audio.removeAttribute('src');
+            audio.load();
+            clear();
+          };
+          cancelPlayback = stopAudio;
+          let timeout: number | undefined;
+          try {
+            await Promise.race([
+              audio.play(),
+              new Promise<never>((_, reject) => {
+                timeout = window.setTimeout(() => reject(new Error('Audio loading timed out')), 2200);
+              }),
+            ]);
+            if (!isCurrent()) return;
+            const accentName: Record<string, string> = { us: '美式', uk: '英式', au: '澳式', ca: '加式' };
+            updateLabel(accentName[accent] ? `真人录音 · ${accentName[accent]}` : '真人录音', `${artist} · ${license} · Wikimedia Commons`);
+            if (message !== status) message.textContent = '试听来源 · 真人录音';
+            if (!audio.ended) play.classList.add('is-playing');
+            audio.onerror = () => { if (isCurrent()) void speak('system', message); };
+            return;
+          } catch (error) {
+            if (!isCurrent()) return;
+            recordingError = true;
+            gestureNeeded = error instanceof DOMException && error.name === 'NotAllowedError';
+            stopAudio();
+          } finally {
+            window.clearTimeout(timeout);
+          }
+        } else {
+          recordingError = true;
+        }
+      }
+    }
+
+    const voiceList = waitForVoices();
+    const voices = Array.isArray(voiceList) ? voiceList : await voiceList;
+    if (!isCurrent()) return;
+    const voice = selectPronunciationVoice(voices, voiceURI);
+    if (!voice) {
+      message.textContent = gestureNeeded ? '请点「播放发音」启用音频。'
+        : recordingError ? '真人录音暂不可用，也没有找到英语音色。'
+        : '没有可用的发音。可在设备设置中添加英语语音。';
+      return;
+    }
     const synth = window.speechSynthesis;
     try {
       const utterance = new SpeechSynthesisUtterance(term);
-      const english = synth.getVoices().filter((voice) => /^en([-_]|$)/i.test(voice.lang));
-      const voice = english.find((voice) => voice.localService && /^en[-_]US$/i.test(voice.lang))
-        ?? english.find((voice) => voice.localService) ?? english[0];
-      if (voice) utterance.voice = voice;
-      utterance.lang = voice?.lang ?? 'en-US';
-      utterance.rate = 0.9;
-      active = utterance;
-      playingButton = play;
+      utterance.voice = voice;
+      utterance.lang = voice.lang.replace(/_/g, '-');
+      utterance.rate = rate;
       utterance.onstart = () => {
-        if (active === utterance) play.classList.add('is-playing');
+        if (!isCurrent()) return;
+        updateLabel(recordingError ? '系统语音 · 录音暂不可用' : '系统语音', `${voice.name} · ${voice.lang}`);
+        if (message !== status) message.textContent = `试听音色 · ${voice.name}`;
+        play.classList.add('is-playing');
       };
-      utterance.onend = () => {
-        if (active !== utterance) return;
-        clearPlayback();
-      };
+      utterance.onend = () => { if (isCurrent()) clear(); };
       utterance.onerror = (event) => {
-        if (active !== utterance) return;
-        clearPlayback();
-        status.textContent = event.error === 'not-allowed' ? '请点击播放发音以启用朗读。' : '发音失败，请检查设备上的英语语音包后重试。';
+        if (!isCurrent()) return;
+        clear();
+        if (event.error === 'canceled' || event.error === 'interrupted') return;
+        message.textContent = event.error === 'not-allowed' ? '请点「播放发音」启用音频。' : '系统语音播放失败，请在发音设置中切换音色。';
+      };
+      cancelPlayback = () => {
+        synth.cancel();
+        clear();
       };
       synth.speak(utterance);
     } catch {
-      clearPlayback();
-      status.textContent = '发音暂时不可用，请重试。';
+      clear();
+      message.textContent = '系统语音暂不可用。';
     }
   }
 
   play.onclick = () => {
-    speak();
+    void speak();
     const target = returnFocus ?? document.querySelector<HTMLInputElement>('#answer');
     if (!target?.hidden) target?.focus({ preventScroll: true });
   };
   toggle.onchange = () => {
     autoRead = toggle.checked;
-    try { localStorage.setItem(preference, autoRead ? 'on' : 'off'); } catch { /* Keep using this page's preference. */ }
-    if (autoRead) speak();
+    writePreference('autoRead', autoRead ? 'on' : 'off');
+    if (autoRead) void speak();
     else {
-      stopPronunciation();
+      stopPlayback();
       status.textContent = '';
     }
   };
+  element(panel, '[data-settings]').onclick = () => {
+    showSettings(panel, term, (chosen, previewStatus) => void speak(chosen, previewStatus));
+  };
   if (term !== currentTerm) {
-    if (autoRead && !document.hidden) speak();
+    if (autoRead && !document.hidden) void speak();
     else {
       stopPronunciation();
       currentTerm = term;
@@ -99,5 +343,5 @@ export function attachPronunciation(title: HTMLElement, term: string, returnFocu
 
 window.addEventListener('pagehide', stopPronunciation);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && active) stopPronunciation();
+  if (document.hidden) stopPronunciation();
 });

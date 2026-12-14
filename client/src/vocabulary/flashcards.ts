@@ -59,7 +59,7 @@ export function mountCard(root: HTMLElement, word: VocabularyWord, mode: CardMod
   }
   root.onkeydown = (event) => {
     if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target instanceof HTMLInputElement) return;
+    if (event.target instanceof Element && event.target.closest('input, select, dialog')) return;
     if (event.key === ' ' && !reveal.hidden && event.target === reveal) {
       event.preventDefault();
       if (!event.repeat) reveal.click();

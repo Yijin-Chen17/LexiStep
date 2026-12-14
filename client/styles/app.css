@@ -747,8 +747,16 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
 .pronunciation .text-button, .pronunciation label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-size: inherit; cursor: pointer; }
 .pronunciation input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .pronunciation .is-playing { background: var(--accent-wash); border-radius: 8px; }
-.pronunciation [role='status']:empty { display: none; }
-.pronunciation [role='status'] { flex-basis: 100%; text-align: center; color: var(--wrong); }
+.pronunciation .pronunciation-options { color: var(--muted); }
+.pronunciation-source { flex-basis: 100%; text-align: center; color: var(--muted); font-size: .75rem; }
+.pronunciation-status:empty, .pronunciation-preview-status:empty { display: none; }
+.pronunciation-status { flex-basis: 100%; text-align: center; color: var(--wrong); }
+.pronunciation-settings { width: min(460px, calc(100% - 28px)); text-align: left; }
+.pronunciation-fields { display: grid; gap: 10px; margin-top: 16px; }
+.pronunciation .pronunciation-fields label { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 10px; }
+.pronunciation-fields select { min-width: 0; width: 100%; }
+.pronunciation-credit a { color: var(--accent); text-decoration: underline; }
+@media (max-width: 380px) { .pronunciation { column-gap: 9px; } }
 
 @media (max-width: 640px) {
   .word-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

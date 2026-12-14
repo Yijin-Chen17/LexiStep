@@ -15,7 +15,7 @@ import { greRouteInfo } from '../gre/routes.ts';
 import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
 import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
 import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
-import { attachPronunciation, canPronounce, stopPronunciation } from './pronunciation.ts';
+import { attachPronunciation, canPronounce, preloadPronunciation, stopPronunciation } from './pronunciation.ts';
 import { setupTheme } from './theme.ts';
 
 import type { AnswerMode, DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
@@ -623,6 +623,7 @@ function startSprint(filtered?: readonly VocabularyWord[]) {
 function renderWords() {
   const plan = snapshot.plan;
   if (!plan) return renderPlanSettings(true);
+  preloadPronunciation();
   const now = Date.now();
   const day = dailyProgress(snapshot, now);
   const newLeft = learningAllowance(snapshot, now);
@@ -889,7 +890,7 @@ function renderPlanSettings(first: boolean) {
   const mode = element<HTMLSelectElement>(form, '#default-mode');
   mode.value = plan.mode;
   if (!canPronounce()) {
-    element(view, '#default-mode-hint').append(' 当前浏览器不支持听音，听音模式会自动使用看英想中。');
+    element(view, '#default-mode-hint').append(' 当前浏览器无法播放语音，听音模式会自动使用看英想中。');
   }
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
