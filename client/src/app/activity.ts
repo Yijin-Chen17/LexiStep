@@ -32,16 +32,17 @@ export function activitySummary(snapshot: StudySnapshot, today: string) {
     const normal = Math.max(words?.normal ?? 0, checkin?.vocab.normal ?? 0);
     const review = Math.max(words?.review ?? 0, checkin?.vocab.review ?? 0);
     const answered = Math.max(gre?.answered ?? 0, checkin?.gre.answered ?? 0);
-    return { date, normal, review, answered, checkin, total: normal + review, label: date.slice(5) };
+    const speaking = Math.max(snapshot.speakingHistory?.[date] ?? 0, checkin?.speaking ?? 0);
+    return { date, normal, review, answered, ...(speaking ? { speaking } : {}), checkin, total: normal + review, label: date.slice(5) };
   }
   const dates = new Set([
-    ...Object.keys(snapshot.history ?? {}), ...Object.keys(snapshot.greHistory ?? {}),
+    ...Object.keys(snapshot.history ?? {}), ...Object.keys(snapshot.greHistory ?? {}), ...Object.keys(snapshot.speakingHistory ?? {}),
     ...Object.keys(snapshot.checkins ?? {}), snapshot.daily?.date, snapshot.greDaily?.date,
   ]);
   for (const date of dates) {
     if (!date || date > today) continue;
     const day = getDay(date);
-    if (day.total || day.answered || day.checkin) active.add(date);
+    if (day.total || day.answered || day.speaking || day.checkin) active.add(date);
   }
   const now = studyDay(today);
   let cursor = active.has(today) ? now : now - 1;
@@ -55,7 +56,7 @@ type Activity = ReturnType<typeof activitySummary>;
 type Day = ReturnType<Activity['getDay']>;
 
 function summary(day: Day) {
-  return `新学 ${day.normal} 词 · 复习 ${day.review} 词 · GRE ${day.answered} 题`;
+  return `新学 ${day.normal} 词 · 复习 ${day.review} 词 · GRE ${day.answered} 题` + (day.speaking ? ` · 口语 ${day.speaking} 次` : '');
 }
 
 function dayButton(activity: Activity, day: Day, week: boolean) {

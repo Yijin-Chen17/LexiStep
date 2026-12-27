@@ -320,7 +320,7 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
   .brand { font-size: 21px; padding: 0; }
   .brand-mark { width: 31px; height: 31px; border-radius: 9px; }
   .nav { gap: 8px; margin-top: 12px; }
-  .nav-main { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .nav-main { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
   .nav-main .nav-link { justify-content: center; background: var(--frame); }
   .nav-main .nav-link[aria-current='page'] { background: var(--accent-wash); }
   .nav-libraries { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 0; padding-top: 0; border: 0; }
@@ -420,7 +420,14 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
 .home-summary dl > div + div { border-left: 1px solid #ffffff35; }
 .home-summary dt { color: #c9dbed; font-size: .78rem; }
 .home-summary dd { margin: 0; font-size: clamp(1.35rem, 3vw, 2.15rem); font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.home-modules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.home-modules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+.module-entry-speaking .module-icon { background: var(--gold-wash); color: var(--gold); }
+@container (max-width: 880px) {
+  .home-modules { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 460px) {
+  .nav-main .nav-link { flex-direction: column; gap: 3px; font-size: .78rem; padding: 6px 0; }
+}
 .module-entry {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

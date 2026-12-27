@@ -84,7 +84,7 @@ function hasEntries(value: unknown) {
 }
 
 function hasStudy(data: StudySnapshot) {
-  if (data.daily?.normal || data.daily?.review || data.greDaily?.answered || data.quiz ||
+  if (data.daily?.normal || data.daily?.review || data.greDaily?.answered || data.quiz || hasEntries(data.speakingHistory) ||
       hasEntries(data.checkins) || hasEntries(data.history) || hasEntries(data.greHistory) || hasEntries(data.imports)) return true;
   return Object.values(data.decks).some((item) => {
     if (!isRecord(item)) return false;

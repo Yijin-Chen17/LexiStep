@@ -17,7 +17,7 @@ import { renderPersonalBanks, renderPersonalWords } from './personal-library.ts'
 import { setupVocabularyImport } from './vocabulary-import.ts';
 import { greRouteInfo } from '../gre/routes.ts';
 import { sha256Hex } from '../gre/crypto.ts';
-import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
+import { evaluateCheckin, recordGreDaily, recordSpeaking, renderCheckinHistory, showCheckinModal } from './checkin.ts';
 import { attachPronunciation, canPronounce, preloadPronunciation, stopPronunciation } from './pronunciation.ts';
 import { setupTheme } from './theme.ts';
 
@@ -40,7 +40,7 @@ const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
 const unavailableDeck: VocabularyDeck = { id: BUILTIN_ID, name: '内置词库暂不可用', eligible: [], words: [], byId: new Map() };
-const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库', 'my-words': '我的单词本', 'my-banks': '我的题库', 'public-words': '公共单词本', 'public-banks': '公共题库' };
+const pageNames = { home: '首页', speaking: '雅思口语', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库', 'my-words': '我的单词本', 'my-banks': '我的题库', 'public-words': '公共单词本', 'public-banks': '公共题库' };
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
 let account: AccountUser | null = null;
@@ -65,6 +65,7 @@ let roundSequence = 0;
 let visibleDate = '';
 let savingSnapshot = false;
 let greMount: AbortController | undefined;
+let speakingMount: AbortController | undefined;
 let greRoute = '';
 let learningTimer: number | undefined;
 let quizRound: StudyRound | null = null;
@@ -321,6 +322,9 @@ function updatePage(focusAnswer = false) {
   window.clearTimeout(learningTimer);
   const route = activeRoute;
   const gre = greRouteInfo(route);
+  if (route === 'speaking' && speakingMount) return;
+  speakingMount?.abort();
+  speakingMount = undefined;
   if (gre && greRoute === route && greMount && !greMount.signal.aborted) return;
   greMount?.abort();
   greMount = undefined;
@@ -334,7 +338,7 @@ function updatePage(focusAnswer = false) {
   const accountPage = page === 'account-settings' || page === 'admin-users' || page === 'admin-books' || page === 'library' || page === 'public-words' || page === 'public-banks';
   const personalLibrary = page === 'my-words' || page === 'my-banks';
   buttonAccountActive(page === 'account-settings');
-  const inside = page !== 'home' && !gre && !accountPage && !personalLibrary;
+  const inside = page !== 'home' && page !== 'speaking' && !gre && !accountPage && !personalLibrary;
   const unavailable = inside && deck === unavailableDeck && page !== 'settings';
   const setup = inside && !unavailable && !snapshot.plan && page !== 'vocabulary';
   const practice = (page === 'practice' || page === 'quiz') && !setup && !unavailable;
@@ -378,6 +382,22 @@ function updatePage(focusAnswer = false) {
         retry.disabled = false;
       }
     };
+    return;
+  }
+  if (page === 'speaking') {
+    const { signal } = speakingMount = new AbortController();
+    view.innerHTML = '<p class="loading" role="status">正在打开雅思口语…</p>';
+    void import('../ielts/page.ts').then(({ mountSpeaking }) => mountSpeaking(view, {
+      signal, owner: account ? 'account:' + account.id : 'guest',
+      completed: () => currentCheckinState().speaking,
+      record(seconds) {
+        if (recordSpeaking(snapshot, seconds)) void persist();
+      },
+    })).catch(() => {
+      if (signal.aborted) return;
+      speakingMount = undefined;
+      view.innerHTML = '<p class="loading" role="alert">口语练习加载失败。<a href="#speaking">重试</a></p>';
+    });
     return;
   }
   if (gre) {
@@ -581,6 +601,11 @@ function renderHome() {
         <span class="module-icon">${icon('practice')}</span>
         <div><h2 id="gre-title">GRE 刷题</h2><p>今日作答 ${gre.answered} / ${greGoal} 题 · ${practice}</p></div>
         <div class="module-actions"><a class="outline-button" href="#gre">进入刷题${icon('arrow-right')}</a></div>
+      </section>
+      <section class="module-entry module-entry-speaking" aria-labelledby="speaking-title">
+        <span class="module-icon">${icon('mic')}</span>
+        <div><h2 id="speaking-title">雅思口语</h2><p>${state.speaking ? `今日达标 ${state.speaking} 次 · 可回听重练` : 'Part 1–3 题卡 · 计时与录音回听'}</p></div>
+        <div class="module-actions"><a class="outline-button" href="#speaking">练习口语${icon('arrow-right')}</a></div>
       </section>
     </div>
     <div class="home-activity">

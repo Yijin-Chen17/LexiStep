@@ -46,7 +46,8 @@ export interface DailyCheckin {
   checkedAt: string;
   vocab: { normal: number; review: number; quizTotal: number; quizCorrect: number; sampleTerms: string[] };
   gre: { answered: number; correct: number; durationMs: number; banks: string[] };
-  modes: ('vocab' | 'gre')[];
+  modes: ('vocab' | 'gre' | 'speaking')[];
+  speaking?: number;
   streak: number;
   badge: string;
 }
@@ -70,6 +71,7 @@ export interface StudySnapshot {
   greGoal?: number;
   greDaily?: GreDailyStats | null;
   greHistory?: Record<string, GreCounts>;
+  speakingHistory?: Record<string, number>;
   checkins?: Record<string, DailyCheckin>;
   quiz?: unknown;
 }
@@ -166,6 +168,11 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
       .sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT)
       .map(([date, value]) => [date, greCounts(value)] as const)
     : [];
+  const speakingHistory = isRecord(snapshot.speakingHistory)
+    ? Object.entries(snapshot.speakingHistory)
+      .filter((entry): entry is [string, number] => isStudyDate(entry[0]) && isSafeInteger(entry[1]) && entry[1] > 0)
+      .sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT)
+    : [];
   const checkinEntries = isRecord(snapshot.checkins)
     ? Object.entries(snapshot.checkins)
       .filter((entry): entry is [string, DailyCheckin] => {
@@ -175,7 +182,8 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
             typeof item.badge !== 'string' || item.badge.length > 80 ||
             !isInteger(item.streak) || item.streak < 1 ||
             !Array.isArray(item.modes) || !item.modes.length ||
-            !item.modes.every((m) => m === 'vocab' || m === 'gre') ||
+            !item.modes.every((m) => m === 'vocab' || m === 'gre' || m === 'speaking') ||
+            (item.modes.includes('speaking') && (!isSafeInteger(item.speaking) || item.speaking < 1)) ||
             !isRecord(item.vocab) || !isRecord(item.gre)) return false;
         return isSafeInteger(item.vocab.normal) && item.vocab.normal >= 0 &&
           isSafeInteger(item.vocab.review) && item.vocab.review >= 0 &&
@@ -191,6 +199,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
         badge: item.badge,
         streak: item.streak,
         modes: [...new Set(item.modes)],
+        ...(item.modes.includes('speaking') ? { speaking: item.speaking } : {}),
         vocab: {
           normal: item.vocab.normal,
           review: item.vocab.review,
@@ -222,6 +231,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     ...(greGoal !== undefined ? { greGoal } : {}),
     ...(greDaily !== undefined ? { greDaily } : {}),
     ...(greHistory.length ? { greHistory: Object.fromEntries(greHistory) } : {}),
+    ...(speakingHistory.length ? { speakingHistory: Object.fromEntries(speakingHistory) } : {}),
     ...(checkins ? { checkins } : {}),
     ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };

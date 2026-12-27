@@ -47,6 +47,15 @@ export function recordGreDaily(snapshot: StudySnapshot, entry: { bankTitle: stri
   return next;
 }
 
+export function recordSpeaking(snapshot: StudySnapshot, seconds: number, now = Date.now()) {
+  if (!Number.isFinite(seconds) || seconds < 10) return false;
+  const date = dailyProgress(snapshot, now).date;
+  const count = Math.max(snapshot.speakingHistory?.[date] ?? 0, snapshot.checkins?.[date]?.speaking ?? 0);
+  const entries = { ...snapshot.speakingHistory, [date]: count + 1 };
+  snapshot.speakingHistory = Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT));
+  return true;
+}
+
 export function checkinStreak(checkins: Readonly<Record<string, DailyCheckin>> | undefined, date: string) {
   if (!checkins) return 1;
   let cursor = studyDay(date) - 1;
@@ -73,12 +82,14 @@ export function resolveDailyBadge(checkin: Pick<DailyCheckin, 'modes' | 'streak'
     return '零失误记忆 · Flawless Recall';
   }
   if (checkin.modes.includes('vocab')) return '词汇筑基者 · Lexicon Builder';
+  if (checkin.modes.includes('speaking')) return '开口练习者 · Confident Speaker';
   if (greAcc >= 0.8) return '逻辑破局者 · Logic Tactician';
   return '刷题突破者 · Practice Pathfinder';
 }
 
-export function certificateCode(checkin: Pick<DailyCheckin, 'date' | 'streak' | 'vocab' | 'gre'>) {
-  const seed = `${checkin.date}-${checkin.streak}-${checkin.vocab.normal}-${checkin.vocab.review}-${checkin.gre.answered}`;
+export function certificateCode(checkin: Pick<DailyCheckin, 'date' | 'streak' | 'vocab' | 'gre' | 'speaking'>) {
+  const seed = `${checkin.date}-${checkin.streak}-${checkin.vocab.normal}-${checkin.vocab.review}-${checkin.gre.answered}`
+    + (checkin.speaking ? `-${checkin.speaking}` : '');
   let hash = 2166136261;
   for (let i = 0; i < seed.length; i += 1) {
     hash ^= seed.charCodeAt(i);
@@ -108,8 +119,9 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const vocabDone = !!snapshot.plan && day.normal >= snapshot.plan.newWords &&
     (dueReviewsCount === 0 || day.review >= snapshot.plan.reviews);
   const greDone = gre.answered >= greGoal;
-  const eligible = vocabDone || greDone;
   const existing = snapshot.checkins?.[day.date] ?? null;
+  const speaking = Math.max(snapshot.speakingHistory?.[day.date] ?? 0, existing?.speaking ?? 0);
+  const eligible = vocabDone || greDone || speaking > 0;
 
   const quiz = isRecord(snapshot.quiz) && snapshot.quiz.date === day.date && isRecord(snapshot.quiz.round)
     ? snapshot.quiz.round : null;
@@ -117,12 +129,14 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const quizTotal = quizResults.length;
   const quizCorrect = quizResults.filter(Boolean).length;
 
-  const modes: ('vocab' | 'gre')[] = [];
+  const modes: DailyCheckin['modes'] = [];
+  if (speaking) modes.push('speaking');
   if (vocabDone || existing?.modes.includes('vocab')) modes.push('vocab');
   if (greDone || existing?.modes.includes('gre')) modes.push('gre');
 
   const canRefresh = !!existing && (
     modes.length > existing.modes.length ||
+    speaking > (existing.speaking ?? 0) ||
     gre.answered > existing.gre.answered ||
     day.normal > existing.vocab.normal ||
     day.review > existing.vocab.review ||
@@ -148,7 +162,7 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
     const greStats = existing && existing.gre.answered >= gre.answered ? existing.gre : {
       answered: gre.answered, correct: gre.correct, durationMs: gre.durationMs, banks: gre.banks,
     };
-    const draft = { modes, streak, vocab, gre: greStats };
+    const draft = { modes, streak, vocab, gre: greStats, ...(speaking ? { speaking } : {}) };
     return {
       date: day.date,
       checkedAt: new Date(now).toISOString(),
@@ -163,10 +177,10 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const remaining = [newLeft && `新学 ${newLeft} 词`, reviewLeft && `复习 ${reviewLeft} 词`].filter(Boolean).join('、');
   const subtitle = existing
     ? `连续打卡 ${existing.streak} 天 · ${canRefresh ? '有新的学习成果，可以更新证明' : existing.badge}`
-    : eligible ? `${[vocabDone && '背单词', greDone && 'GRE 刷题'].filter(Boolean).join('、')}已达标，可以领取学习完成证明。`
-    : snapshot.plan?.reviews ? `再${remaining}，或再答 ${greLeft} 道 GRE 题即可打卡。`
-    : `再答 ${greLeft} 道 GRE 题，或${snapshot.plan ? '恢复并完成' : '设置并完成'}今日词汇计划即可打卡。`;
-  return { date: day.date, day, gre, greGoal, vocabDone, greDone, eligible, existing, canRefresh, buildCheckin, subtitle, reviewLeft };
+    : eligible ? `${[vocabDone && '背单词', greDone && 'GRE 刷题', speaking && '雅思口语'].filter(Boolean).join('、')}已达标，可以领取学习完成证明。`
+    : snapshot.plan?.reviews ? `再${remaining}，或再答 ${greLeft} 道 GRE 题即可打卡。口语作答满 10 秒也可打卡。`
+    : `再答 ${greLeft} 道 GRE 题、${snapshot.plan ? '恢复并完成' : '设置并完成'}词汇计划或口语作答满 10 秒即可打卡。`;
+  return { date: day.date, day, gre, greGoal, speaking, vocabDone, greDone, eligible, existing, canRefresh, buildCheckin, subtitle, reviewLeft };
 }
 
 function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -230,7 +244,7 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
   ctx.stroke();
   ctx.fillStyle = '#FBBF24';
   ctx.font = '600 19px Inter, PingFang SC, sans-serif';
-  ctx.fillText(`★ 连续打卡 ${checkin.streak} 天  ·  ${checkin.badge}`, 104, 248, 710);
+  ctx.fillText(`★ 连续打卡 ${checkin.streak} 天  ·  ${checkin.badge}` + (checkin.speaking ? ` · 雅思口语 ${checkin.speaking} 次` : ''), 104, 248, 710);
 
   // Circular Seal on top right
   ctx.save();
@@ -369,6 +383,7 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
         <span class="checkin-rank-pill"></span>
         ${checkin.modes.includes('vocab') ? '<span class="checkin-mode-pill">✓ 背单词计划达成</span>' : ''}
         ${checkin.modes.includes('gre') ? '<span class="checkin-mode-pill">✓ 刷题计划达成</span>' : ''}
+        ${checkin.speaking ? `<span class="checkin-mode-pill">✓ 雅思口语 ${checkin.speaking} 次</span>` : ''}
       </div>
 
       <div class="checkin-stats-grid">
@@ -454,6 +469,7 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       `背单词：新学 ${checkin.vocab.normal} 词，复习 ${checkin.vocab.review} 词`,
       checkin.vocab.quizTotal ? `今日检测答对 ${checkin.vocab.quizCorrect} / ${checkin.vocab.quizTotal} 词` : '',
       checkin.gre.answered ? `GRE 刷题：作答 ${checkin.gre.answered} 题，正确率 ${greAcc}` : '',
+      checkin.speaking ? `雅思口语：达标 ${checkin.speaking} 次` : '',
       `“${q.en}” — ${q.zh}`,
     ].filter(Boolean).join('\n');
     try {

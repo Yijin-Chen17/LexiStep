@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f0eb">
-  <meta name="description" content="LexiStep 英译中单词练习">
+  <meta name="description" content="LexiStep 背单词、GRE 刷题与雅思口语练习">
   <title>LexiStep · 首页</title>
   <script>
     let themePreference;
@@ -22,6 +22,7 @@
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M4 11a8 8 0 0 0 16 0M12 19v3m-4 0h8"/></symbol>
     <symbol id="i-practice" viewBox="0 0 24 24">
       <path d="M17.5 18v2q0 1.5-1.5 1.5H5Q3.5 21.5 3.5 20V4Q3.5 2.5 5 2.5h11q1.5 0 1.5 1.5v4" fill="var(--icon-paper)"/>
       <path d="M7 7h7M7 11h3M7 15h2"/>
@@ -75,13 +76,14 @@
     <aside class="sidebar" aria-label="学习空间">
       <a href="#home" class="brand" aria-label="LexiStep 首页">
         <img class="brand-mark" src="./styles/lexistep.svg" alt="" width="40" height="40">
-        <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的 GRE 学习空间</small></span>
+        <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的英语学习空间</small></span>
       </a>
       <nav class="nav" aria-label="主导航">
         <div class="nav-main">
           <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
           <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
           <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
+          <a class="nav-link" data-page="speaking" href="#speaking"><svg aria-hidden="true"><use href="#i-mic"/></svg>雅思口语</a>
         </div>
         <div id="module-nav" class="module-nav" hidden>
           <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-cards"/></svg>学习</a>
