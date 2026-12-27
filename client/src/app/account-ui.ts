@@ -1,6 +1,6 @@
 import type { StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isRecord } from '../../../shared/validation.ts';
-import { element } from '../dom.ts';
+import { desktop, element } from '../dom.ts';
 import { accountAction, accountList, matchesSearch } from './account-list.ts';
 import { nicknameError, setupRegistrationFeedback } from './registration-feedback.ts';
 
@@ -120,7 +120,7 @@ export function setupAccountUi({ initial, canMigrate, canMigrateAsync, migrate, 
       const label = target.querySelector<HTMLElement>('.account-copy strong') ?? element<HTMLElement>(target, 'span');
       label.textContent = name;
       const subtitle = target.querySelector<HTMLElement>('.account-copy small');
-      if (subtitle) subtitle.textContent = user ? `@${user.username}${user.role === 'admin' ? ' · 管理员' : ''}` : '登录以同步学习进度';
+      if (subtitle) subtitle.textContent = user ? `@${user.username}${user.role === 'admin' ? ' · 管理员' : ''}` : desktop ? '本机账号 · 数据保存在此电脑' : '登录以同步学习进度';
       target.setAttribute('aria-label', user ? '我的账号' : '登录');
       target.querySelector('img')?.remove();
       const placeholder = target.querySelector<HTMLElement>('.account-avatar');
@@ -328,7 +328,7 @@ export function setupAccountUi({ initial, canMigrate, canMigrateAsync, migrate, 
     if (screen === 'register' || screen === 'reset') {
       const registering = screen === 'register';
       title.textContent = registering ? '创建账号' : '找回密码';
-      content.innerHTML = `<p class="auth-intro">${registering ? '创建你的学习账号，随时继续学习。' : '通过绑定的邮箱重置密码。'}</p><form class="account-form" data-account-form="${screen}">
+      content.innerHTML = `<p class="auth-intro">${registering ? (desktop ? '账号与进度仅保存在此电脑，与网页版账号分开。' : '创建你的学习账号，随时继续学习。') : '通过绑定的邮箱重置密码。'}</p><form class="account-form" data-account-form="${screen}">
         ${registering ? '<label>用户名<input name="username" type="text" autocomplete="username" minlength="3" maxlength="24" required aria-describedby="username-feedback"></label><p id="username-feedback" class="field-feedback" role="status" aria-live="polite"></p>' : ''}
         ${emailVerification ? emailFields : ''}${newPassword}
         <button type="submit" class="primary-button">${registering ? '注册并登录' : '重置密码'}</button></form>

@@ -85,7 +85,7 @@ export async function pushGreBank(accountId: string | undefined, store: GreStora
 async function uploadBank(accountId: string, store: GreStorage, bank: GreBank) {
   const assets = await store.assetsForBank(bank.bank_id);
   const zip = await writeBundle(bank, assets);
-  await requestGre(bankPath(accountId, bank.bank_id), '题库云端同步失败。', {
+  await requestGre(bankPath(accountId, bank.bank_id), '题库账号同步失败。', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/zip' },
     body: zip,
@@ -103,7 +103,7 @@ export async function pushGreDeleteBank(accountId: string | undefined, bankId: s
   writePendingDeletes(accountId, [...readPendingDeletes(accountId), bankId]);
   return queueWrite(accountId, bankId, 'delete', async () => {
     try {
-      await requestGre('delete-bank', '删除云端题库失败。', {
+      await requestGre('delete-bank', '删除账号题库失败。', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accountId, bankId }),
@@ -125,7 +125,7 @@ export async function pushGreProgress(accountId: string | undefined, store: GreS
       if (!bank) return;
       await uploadBank(accountId, store, bank);
     }
-    await requestGre('progress', '刷题进度云端同步失败。', {
+    await requestGre('progress', '刷题进度账号同步失败。', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountId, bankId, session: session ?? null, attempts }),
@@ -149,7 +149,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
     for (const bankId of [...deleted]) {
       await pushGreDeleteBank(accountId, bankId);
     }
-    const syncResponse = await requestGre(`sync?accountId=${encodeURIComponent(accountId)}`, '无法读取云端刷题数据。', {
+    const syncResponse = await requestGre(`sync?accountId=${encodeURIComponent(accountId)}`, '无法读取账号刷题数据。', {
       signal: AbortSignal.timeout(15_000),
     });
     const remote = await syncResponse.json() as RemoteSyncResponse;
@@ -161,11 +161,11 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
       if (deleted.has(remoteBank.bank_id)) continue;
       const local = localById.get(remoteBank.bank_id);
       if (!local) {
-        const res = await requestGre(bankPath(accountId, remoteBank.bank_id), '无法下载云端题库。', {
+        const res = await requestGre(bankPath(accountId, remoteBank.bank_id), '无法下载账号题库。', {
           signal: AbortSignal.timeout(30_000),
         });
         const { bank, assets } = await readBundle(await res.blob());
-        if (bank.bank_id !== remoteBank.bank_id) throw new Error('下载的题包编号与云端记录不符。');
+        if (bank.bank_id !== remoteBank.bank_id) throw new Error('下载的题包编号与账号记录不符。');
         if (deleted.has(bank.bank_id)) continue;
         await store.importBank(bank, assets);
         localById.set(bank.bank_id, bank);
@@ -205,7 +205,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
         await pushGreProgress(accountId, store, bankId);
       }
     }
-    if (readPendingDeletes(accountId).length) throw new Error('部分题库尚未从云端删除，请稍后重新同步。');
+    if (readPendingDeletes(accountId).length) throw new Error('部分题库尚未从账号删除，请稍后重新同步。');
   })();
   syncLocks.set(accountId, { task, deleted, cleared, uploaded });
   try {

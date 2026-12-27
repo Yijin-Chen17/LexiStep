@@ -150,7 +150,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
           try {
             await pushGreBank(user?.id, store, bank);
           } catch {
-            throw new Error('题库已添加到本机，云端同步未完成。可在刷题中心重新同步。');
+            throw new Error('题库已添加到本机，账号同步未完成。可在刷题中心重新同步。');
           }
         }
         if (current()) navigate('my-banks');

@@ -15,7 +15,7 @@ import { pushGreBank, pushGreDeleteBank, pushGreProgress, syncGreAccount } from 
 
 import type { GreBank } from '../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../shared/validation.ts';
-import { downloadBlob, element, showPage } from '../dom.ts';
+import { desktop, downloadBlob, element, showPage } from '../dom.ts';
 import type { DraftDocument, GreAttempt, GreCheckinInfo, GreExam, GreMode, GreScreenContext, GreSession } from './types.ts';
 import type { GreStorage } from './storage.ts';
 
@@ -66,7 +66,7 @@ async function hub(view: HTMLElement, context: GreScreenContext, category: BankC
   const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">${category === 'gre' ? '添加原创演示题库' : `添加原创${BANK_CATEGORIES[category]}题（${demo.questions.length} 题）`}</button>`;
   view.innerHTML = `<section class="gre-page gre-hub">
     <header class="page-intro"><div><h1>刷题中心</h1><p class="page-subtitle">${BANK_CATEGORIES[category]} · ${intro}</p></div>
-      <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import?category=${category}">导入题包</a><a class="primary-button" href="#gre/pdf?category=${category}">导入 PDF</a></div></header>
+      <div class="gre-actions">${accountId ? `<button class="outline-button" type="button" id="gre-sync">${desktop ? '同步本机账号' : '同步云端'}</button>` : ''}<a class="outline-button" href="#gre/import?category=${category}">导入题包</a><a class="primary-button" href="#gre/pdf?category=${category}">导入 PDF</a></div></header>
     ${examNavigation(category)}
     ${checkin ? `<section class="gre-daily-card" aria-labelledby="gre-daily-label">
       <div class="gre-daily-info">
@@ -250,13 +250,13 @@ async function hub(view: HTMLElement, context: GreScreenContext, category: BankC
     syncBtn.addEventListener('click', async () => {
       syncBtn.disabled = true;
       syncStatus.classList.remove('gre-field-error');
-      syncStatus.textContent = '正在与账号云端同步题库和进度…';
+      syncStatus.textContent = '正在与当前账号同步题库和进度…';
       try {
         await syncGreAccount(accountId, store);
         if (!signal.aborted) {
           await hub(view, context, category);
           const refreshedStatus = view.querySelector('#gre-sync-status');
-          if (refreshedStatus) refreshedStatus.textContent = '已同步最新云端题库与刷题进度。';
+          if (refreshedStatus) refreshedStatus.textContent = '已同步最新题库与刷题进度。';
         }
       } catch (error) {
         if (!signal.aborted) {
@@ -689,7 +689,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
       const synced = await pushGreProgress(accountId, store, bank.bank_id).then(() => true, () => false);
       if (signal.aborted) return;
       await bankPage(view, { ...context, bank });
-      if (!synced && !signal.aborted) element(view, '#gre-bank-error').textContent = '本机记录已清空，云端尚未同步。恢复连接后将重试。';
+      if (!synced && !signal.aborted) element(view, '#gre-bank-error').textContent = desktop ? '记录已清空，本机账号尚未同步。' : '本机记录已清空，云端尚未同步。恢复连接后将重试。';
     } catch (cause) {
       error.textContent = errorMessage(cause);
     }

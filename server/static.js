@@ -20,8 +20,7 @@ function acceptsGzip(header = '') {
   return encoding && (encoding.length === 1 || Number(encoding[1].replace(/^q=/, '')) > 0);
 }
 
-export async function createStaticHandler({ apiOnly = false } = {}) {
-  const buildRoot = resolve(project, 'client/dist');
+export async function createStaticHandler({ apiOnly = false, buildRoot = resolve(project, 'client/dist'), pdfRoot = resolve(project, 'node_modules/pdfjs-dist') } = {}) {
   const compiled = !apiOnly && await access(resolve(buildRoot, 'index.html')).then(() => true, () => false);
   // Share compression work across simultaneous requests. Limit retained files across rebuilds.
   const compressed = new Map();
@@ -41,7 +40,7 @@ export async function createStaticHandler({ apiOnly = false } = {}) {
     let root;
     let file;
     if (/^\/vendor\/pdfjs\/(?:build\/(?:pdf|pdf\.worker)\.mjs|(?:cmaps|standard_fonts|wasm)\/[\w.-]+)$/.test(path)) {
-      root = resolve(project, 'node_modules/pdfjs-dist');
+      root = pdfRoot;
       file = path.slice('/vendor/pdfjs/'.length);
     } else if (!apiOnly && compiled) {
       root = buildRoot;

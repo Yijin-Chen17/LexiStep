@@ -1,0 +1,27 @@
+appId: io.github.yijinchen17.lexistep
+productName: LexiStep
+asar: true
+npmRebuild: false
+files:
+  - app/**/*
+  - package.json
+mac:
+  category: public.app-category.education
+  target: dmg
+  identity: "-"
+  hardenedRuntime: false
+  artifactName: LexiStep-${version}-macOS-${arch}.${ext}
+  extendInfo:
+    NSMicrophoneUsageDescription: 雅思口语练习时，使用麦克风录制你的作答，供本机回听。
+dmg:
+  sign: false
+win:
+  target: nsis
+  artifactName: LexiStep-${version}-Windows-${arch}-Setup.${ext}
+nsis:
+  oneClick: false
+  runAfterFinish: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  deleteAppDataOnUninstall: false

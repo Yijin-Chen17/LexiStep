@@ -1,0 +1,20 @@
+{
+  "name": "lexistep-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "productName": "LexiStep",
+  "description": "LexiStep 英语学习与考试练习",
+  "author": "LexiStep",
+  "main": "app/main.mjs",
+  "scripts": {
+    "prepare:app": "npm --prefix .. run build && node prepare.mjs",
+    "start": "npm run prepare:app && electron .",
+    "dist": "npm run prepare:app && electron-builder --publish never"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  }
+}

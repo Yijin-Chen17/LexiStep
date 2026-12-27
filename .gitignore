@@ -7,3 +7,7 @@ client/.dist-*/
 output/lexistep-server.tar.gz
 config.yaml
 config.json
+
+desktop/app/
+desktop/dist/
+desktop/build/

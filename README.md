@@ -2,7 +2,18 @@
 
 LexiStep 是可本地运行或自建部署的英语学习工具。背单词支持中文输入、选择释义和间隔复习。刷题中心分为 GRE 和雅思两个板块，可练习原创题或导入自己的题库。雅思另有计时写作和口语录音回听。
 
-## 启动
+## 桌面版
+
+在 [GitHub Releases](https://github.com/Yijin-Chen17/LexiStep/releases/latest) 选择安装包，无需另装 Node.js。
+
+- Mac 在「关于本机」查看芯片。Apple 芯片选择 `macOS-arm64.dmg`，Intel 选择 `macOS-x64.dmg`，打开后将 LexiStep 拖入「应用程序」。
+- Windows x64 选择 `Windows-x64-Setup.exe`，按安装向导操作。
+
+桌面版默认可直接以游客身份使用，账号和进度只在本机保存。与网页端分开，可通过 CSV 或题包 ZIP 转移词表与题库。请在退出应用后备份整个数据目录，包括 `local-port`，它决定了本机存储的访问地址。macOS 目录为 `~/Library/Application Support/LexiStep`，Windows 为 `%APPDATA%\\LexiStep`。安装包签名情况和校验值见发布页。
+
+开发桌面版时，在仓库根目录依次执行 `npm ci`、`npm ci --prefix desktop`、`npm --prefix desktop start`。在目标系统运行 `npm --prefix desktop run dist` 可在 `desktop/dist/` 生成安装包。发布前更新 `desktop/package.json`、对应锁文件和 `desktop/release.md`，在 GitHub Actions 手动运行 main 分支的 Desktop release 工作流。三个平台均通过安装包测试后，工作流会按桌面版本号创建 Release 并附上 SHA-256 校验值。
+
+## 网页版启动
 
 需要 Node.js 24 或更新版本。首次使用时在项目根目录安装依赖并初始化管理员。
 
