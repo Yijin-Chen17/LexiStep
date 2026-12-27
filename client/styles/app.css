@@ -285,7 +285,7 @@ select { min-height: 43px; max-width: min(300px, 85vw); padding: 0 12px; }
 .list-range, .pagination { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
 .list-range { margin-block: 10px; }
 .pagination { justify-content: flex-end; }
-table + .pagination { margin-top: 16px; }
+table + .pagination, .unit-grid + .pagination { margin-top: 16px; }
 .pagination .outline-button { padding-inline: 10px; min-height: 36px; font-size: inherit; }
 .pagination button:disabled { opacity: .42; }
 .pagination input { width: 4.1em; min-height: 36px; padding: 0 5px; text-align: center; }
@@ -338,7 +338,7 @@ dialog input { width: 100%; margin-top: 8px; padding: 9px; }
   .list-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 10px; margin: 18px 0 10px; }
   .list-controls .search-control { grid-column: 1 / -1; max-width: none; }
   .list-controls .control, .list-controls select { min-width: 0; width: 100%; max-width: 100%; }
-  .list-page [data-action='import'] { display: none; }
+  .list-page:not(.personal-library) [data-action='import'] { display: none; }
   .word-table, .word-table tbody { display: block; }
   .word-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; padding: 15px 0; border-bottom: 1px solid var(--line); }
   .word-table td { border: 0; padding: 0; }

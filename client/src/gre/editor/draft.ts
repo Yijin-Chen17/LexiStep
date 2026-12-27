@@ -1,8 +1,9 @@
 import { BANK_LIMITS, BANK_VERSION, BLANK_BANK_VERSION, COMPARISON_LABELS, QUESTION_TYPES, fillsEveryBlank, validBlankGroups, validBox, validateBank } from '../../../../shared/gre-bank.ts';
 
-import type { BankContent, Box, GreBank, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
+import type { BankContent, Box, GreBank, SourceLocation, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../../shared/validation.ts';
 import { randomGreId } from '../crypto.ts';
+import { parseAnswerTable, splitAnswerKey } from '../importer/extract.ts';
 import type { scanMixedPdf } from '../importer/mixed.ts';
 import type { DraftMaterial, DraftQuestion, GreDraft } from '../types.ts';
 
@@ -12,6 +13,35 @@ interface NewQuestion {
   section: Subject;
   source: SourceRegion;
   labels?: string[];
+}
+
+export type AnswerSources = Map<string, { labels: string; page: SourceLocation } | null>;
+
+export function applyAnswerTable(draft: GreDraft, text: string, group: string, sources: AnswerSources) {
+  const { answers, issues } = parseAnswerTable(text, group);
+  const questions = new Map<string, DraftQuestion | null>();
+  for (const item of draft.questions) {
+    const key = JSON.stringify([item.group, item.number]);
+    questions.set(key, questions.has(key) ? null : item);
+  }
+  let applied = 0;
+  let verified = 0;
+  for (const [key, options] of answers) {
+    const [chapter, number] = splitAnswerKey(key);
+    const item = questions.get(key);
+    if (!item) { issues.push(`${chapter} 第 ${number} 题无法唯一配对。`); continue; }
+    if (item.verified) { verified++; continue; }
+    if (options.some((option) => !item.labels.includes(option))) {
+      issues.push(`${chapter} 第 ${number} 题有不存在的选项。`);
+      continue;
+    }
+    const origin = sources.get(key);
+    if (origin && origin.labels === options.join(',')) item.answerPage = origin.page;
+    else if (item.answers.join(',') !== options.join(',')) item.answerPage = null;
+    item.answers = options;
+    applied++;
+  }
+  return { applied, verified, issues };
 }
 
 export function makeQuestion({ number, group, section, source, labels = [] }: NewQuestion): DraftQuestion {

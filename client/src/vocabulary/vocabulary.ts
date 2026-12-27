@@ -90,6 +90,11 @@ export function normalizeAnswer(value: string) {
     .replace(/[\p{P}\s]/gu, '');
 }
 
+// Punctuation remains significant for English, but keyboard typography can vary.
+export function normalizeTerm(text: string) {
+  return text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
+}
+
 export function readVocabulary(text: string): VocabularyWord[] {
   const records = new Map<string, { id: string; term: string; lines: Set<string> }>();
   const rows = parseRows(text).filter((row) => row.some((value) => value.trim()));

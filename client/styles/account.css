@@ -1,0 +1,44 @@
+.account-filters, .account-actions, .account-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.account-filters input, .account-filters select, .account-reset input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: .85rem;
+}
+.account-filters input { flex: 1 1 200px; }
+.account-filters select { flex: 0 1 auto; }
+.settings-page .shared-row { flex-wrap: wrap; padding-block: 16px; }
+.shared-row > :first-child { flex: 1 1 180px; overflow-wrap: anywhere; }
+.shared-row strong { font-size: .92rem; }
+.shared-row p, .account-reset label { margin-top: 6px; color: var(--muted); font-size: .8rem; }
+.account-reset { align-items: flex-end; }
+.account-reset label { display: grid; gap: 6px; min-width: 0; }
+.account-reset input { width: 12em; }
+.account-actions .outline-button, .account-actions .text-button { min-height: 36px; font-size: .8rem; }
+.account-results .list-range { margin: 16px 0 2px; }
+.account-results .list-range + button { margin-top: 12px; }
+.account-results .added { color: var(--right); }
+.settings-page .account-status:not(:empty) {
+  position: sticky;
+  bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: .86rem;
+}
+.avatar-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+.settings-page .account-card .field-feedback.is-error { color: var(--wrong); }
+.settings-page .account-card .field-feedback { margin-top: -8px; }
+.settings-page #shared-upload input[type='file'] { min-width: 0; padding-block: 9px; }
+@media (max-width: 480px) {
+  .account-filters select, .account-actions, .account-reset label, .account-reset input { width: 100%; }
+  .settings-page .profile-avatar-row { flex-wrap: wrap; }
+}

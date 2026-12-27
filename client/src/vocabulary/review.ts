@@ -30,9 +30,14 @@ export function recallEstimate(memory: WordMemory, day: number) {
   return TARGET_RECALL ** (Math.max(0, day - memory.lastDay) / memory.stability);
 }
 
+export function isWordMemory(word: unknown): word is WordMemory {
+  return isRecord(word) && typeof word.id === 'string' && word.id.length > 0 &&
+    isSafeInteger(word.lastDay) && isSafeInteger(word.dueDay) && word.dueDay > word.lastDay &&
+    isFiniteNumber(word.stability) && word.stability >= 0.5 && word.stability <= MAX_STABILITY;
+}
+
 function isDue(word: unknown, day: number): word is WordMemory {
-  return isRecord(word) && typeof word.id === 'string' && isSafeInteger(word.lastDay) && isSafeInteger(word.dueDay) &&
-    word.dueDay <= day && isFiniteNumber(word.stability) && word.stability > 0;
+  return isWordMemory(word) && word.dueDay <= day;
 }
 
 export function dueIds(progress: unknown, day: number, pending: readonly string[]) {
@@ -82,7 +87,7 @@ export function reviewLoad(decks: Record<string, unknown>, today: number, exclud
   const future = new Map<number, number>();
   for (const progress of Object.values(decks)) {
     for (const record of memoryRecords(progress)) {
-      if (record === excluded || !isRecord(record) || !isSafeInteger(record.dueDay)) continue;
+      if (record === excluded || !isWordMemory(record)) continue;
       if (record.dueDay <= today) due += 1;
       else future.set(record.dueDay, (future.get(record.dueDay) ?? 0) + 1);
     }

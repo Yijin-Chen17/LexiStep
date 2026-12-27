@@ -1,10 +1,30 @@
 import type { BankQuestion, QuestionType } from '../../../../shared/gre-bank.ts';
-import type { GreSession } from '../types.ts';
+import type { GreAttempt, GreSession } from '../types.ts';
 
 export const paceOptions = [45, 60, 90, 120];
 
 export function paceTarget(value: number | undefined) {
   return value && paceOptions.includes(value) ? value : 0;
+}
+
+// A single-question review is only a view of the last attempt, never a new round.
+export function attemptReview(attempt: GreAttempt | undefined): GreSession | null {
+  if (!attempt || !attempt.tries) return null;
+  const { questionId, lastCorrect: correct, lastDurationMs: durationMs } = attempt;
+  const feedback = { questionId, correct, durationMs, submitted: [...attempt.lastSelection] };
+  return {
+    id: 'review', queue: [questionId], index: 0, completed: true, selection: feedback.submitted,
+    feedback, answers: { [questionId]: feedback }, results: [correct],
+  };
+}
+
+// Skip previously answered questions, including when filling gaps from a report.
+export function nextUnanswered(session: GreSession) {
+  for (let step = 1; step < session.queue.length; step++) {
+    const index = (session.index + step) % session.queue.length;
+    if (!Object.hasOwn(session.answers ?? {}, session.queue[index])) return index;
+  }
+  return -1;
 }
 
 interface TypeStats {

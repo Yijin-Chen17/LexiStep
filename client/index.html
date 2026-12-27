@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="./styles/app.css">
   <link rel="stylesheet" href="./styles/gre.css">
   <link rel="stylesheet" href="./styles/theme.css">
+  <link rel="stylesheet" href="./styles/activity.css">
+  <link rel="stylesheet" href="./styles/account.css">
   <script type="module" src="./src/app/main.ts"></script>
 </head>
 <body>
@@ -138,11 +140,15 @@
         <h2 id="import-title">导入词库</h2>
         <button id="close-import" class="icon-button" type="button" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
-      <p>选择 UTF-8 编码的 CSV 文件，第一列是英文单词，第二列是中文释义。</p>
+      <p>选择 UTF-8 编码的 CSV 文件，第一列是英文单词，第二列是中文释义。<button type="button" class="text-button" id="import-template">下载示例 CSV</button></p>
       <label for="import-file" class="field-label">CSV 文件</label>
       <input id="import-file" type="file" accept=".csv,text/csv" required>
+      <p id="import-preview" role="status"></p>
       <p class="import-error" id="import-error" aria-live="polite"></p>
-      <div class="dialog-actions"><button class="primary-button" type="submit">导入并练习</button></div>
+      <div class="dialog-actions">
+        <button class="primary-button" type="submit" value="practice">导入并练习</button>
+        <button class="outline-button" type="submit" value="library">仅添加到单词本</button>
+      </div>
     </form>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">

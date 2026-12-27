@@ -1,5 +1,17 @@
 import { getPasswordStrength } from './password-strength.ts';
 
+export function usernameError(value: string) {
+  const name = value.trim();
+  if (!/^[a-z0-9][a-z0-9_.-]{2,23}$/i.test(name)) return '请输入 3–24 位字母、数字、点、下划线或短横线，并以字母或数字开头。';
+  return name.toLowerCase() === 'admin' ? '该用户名为系统保留。' : '';
+}
+
+export function nicknameError(value: string) {
+  const name = value.trim();
+  if ([...name].length > 24) return '昵称最多可输入 24 个字符。';
+  return /\p{C}/u.test(name) ? '昵称不能包含控制字符或不可见字符。' : '';
+}
+
 export function setupRegistrationFeedback(root: HTMLElement, checkUsername?: (username: string) => Promise<{valid: boolean; available: boolean}>) {
   const password = root.querySelector<HTMLInputElement>('[name="password"]');
   const confirm = root.querySelector<HTMLInputElement>('[name="confirmPassword"]');
@@ -30,8 +42,16 @@ export function setupRegistrationFeedback(root: HTMLElement, checkUsername?: (us
     const value = username.value.trim();
     username.setCustomValidity('');
     if (!value) { feedback.textContent = ''; return; }
+    const error = usernameError(value);
+    if (error) {
+      feedback.textContent = error;
+      feedback.className = 'field-feedback is-error';
+      username.setCustomValidity(error);
+      return;
+    }
     feedback.className = 'field-feedback'; feedback.textContent = '正在检查用户名…';
-    username.setCustomValidity('正在检查用户名，请稍候。');
+    // Registration checks availability atomically. A slow preview must not
+    // prevent the user from submitting a syntactically valid username.
     timer = window.setTimeout(async () => {
       if (!username.isConnected) return;
       try {

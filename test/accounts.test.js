@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createAccountApi } from '../server/accounts.js';
 import { createSnapshot } from '../shared/study-snapshot.ts';
@@ -18,8 +20,9 @@ function client(api) {
   return {
     get cookie() { return cookie; },
     async call(method, path, body, { origin = site, cookieOverride = cookie } = {}) {
-      const request = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+      const request = body instanceof Readable ? body : Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
       request.method = method;
+      request.url = `/api/${path}`;
       request.headers = { host: '127.0.0.1:4173', origin, cookie: cookieOverride, 'content-type': 'application/json' };
       request.socket = { remoteAddress: '127.0.0.1' };
       const headers = {};
@@ -28,7 +31,7 @@ function client(api) {
         writeHead(status) { this.status = status; },
         end(bytes) { this.data = JSON.parse(bytes); },
       };
-      await api.handle(request, response, `/api/${path}`);
+      await api.handle(request, response, request.url.split('?')[0]);
       if (headers['set-cookie']) cookie = headers['set-cookie'].split(';')[0];
       return { status: response.status, data: response.data, headers };
     },
@@ -135,6 +138,35 @@ test('persists account sessions and study data across server restarts', async (t
   }
 });
 
+test('preserves existing shared books and indexes a legacy upload on first download', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'lexistep-shared-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const database = join(directory, 'legacy.sqlite');
+  const csv = 'word,definition\nexample,例子\nEXAMPLE,示例\nother,English only';
+  const old = new DatabaseSync(database);
+  try {
+    old.exec('CREATE TABLE shared_books (id TEXT PRIMARY KEY, kind TEXT, name TEXT, content TEXT, created INTEGER)');
+    old.prepare('INSERT INTO shared_books VALUES (?, ?, ?, ?, ?)').run('legacy', 'vocabulary', '示例', csv, 120);
+  } finally {
+    old.close();
+  }
+  const api = createAccountApi({ database });
+  try {
+    const guest = client(api);
+    const initial = (await guest.call('GET', 'shared/books')).data.books[0];
+    assert.equal(initial.sourceId, null);
+    assert.equal(initial.content, undefined);
+    const downloaded = (await guest.call('GET', 'shared/book?id=legacy')).data.book;
+    assert.equal(downloaded.content, csv);
+    const indexed = (await guest.call('GET', 'shared/books')).data.books[0];
+    assert.equal(indexed.itemCount, 1);
+    assert.equal(indexed.sourceId, `csv-${createHash('sha256').update(csv).digest('hex')}`);
+    assert.equal(indexed.created, 120);
+  } finally {
+    api.close();
+  }
+});
+
 test('bootstraps an administrator and restricts account and shared-book management', async (t) => {
   const api = createAccountApi({ database: ':memory:', adminPassword: password });
   t.after(api.close);
@@ -150,6 +182,14 @@ test('bootstraps an administrator and restricts account and shared-book manageme
   assert.equal((await admin.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Bad', content: 'invalid' })).status, 400);
   assert.equal((await admin.call('POST', 'admin/books', { kind: 'vocabulary', name: 'Words', content: 'word,definition\nhello,你好' })).status, 201);
   assert.equal((await guest.call('GET', 'shared/books')).data.books[0].name, 'Words');
+  const content = Buffer.from(await (await writeBundle(sampleBank, new Map())).arrayBuffer()).toString('base64');
+  assert.equal((await admin.call('POST', 'admin/books', { kind: 'questions', name: '练习', content })).status, 201);
+  const { books } = (await guest.call('GET', 'shared/books')).data;
+  const questions = books.find(book => book.kind === 'questions');
+  assert.equal(questions.sourceId, sampleBank.bank_id);
+  assert.equal(questions.itemCount, sampleBank.questions.length);
+  assert.equal(questions.content, undefined);
+  assert.equal(books.find(book => book.kind === 'vocabulary').itemCount, 1);
   assert.equal((await member.call('PUT', 'admin/user', { id, status: 'banned' })).status, 403);
   assert.equal((await admin.call('PUT', 'admin/user', { id, status: 'banned' })).status, 200);
   assert.equal((await member.call('GET', 'auth/me')).data.user, null);
@@ -158,17 +198,38 @@ test('bootstraps an administrator and restricts account and shared-book manageme
   assert.equal((await admin.call('PUT', 'admin/reset-password', { id, password: replacement })).status, 200);
   assert.equal((await member.call('POST', 'auth/login', { login: 'reader', password: replacement })).status, 200);
   assert.equal((await admin.call('PUT', 'admin/user', { id: login.data.user.id, status: 'banned' })).status, 403);
+  assert.equal((await admin.call('PUT', 'admin/user', { status: 'banned' })).status, 400);
+  assert.equal((await admin.call('PUT', 'admin/reset-password', { password })).status, 400);
+
+  async function* promoteDuringLogout() {
+    yield Buffer.from(JSON.stringify({ id, role: 'admin' }));
+    assert.equal((await admin.call('POST', 'auth/logout', { accountId: login.data.user.id })).status, 200);
+  }
+  assert.equal((await admin.call('PUT', 'admin/role', Readable.from(promoteDuringLogout()))).status, 401);
+  assert.equal((await member.call('GET', 'auth/me')).data.user.role, 'user');
 });
 
 test('existing password-only accounts can bind verified email for recovery', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'lexistep-bind-'));
-  t.after(() => rm(directory, { force: true, recursive: true }));
+  let api;
+  t.after(async () => {
+    api?.close();
+    await rm(directory, { force: true, recursive: true });
+  });
   const database = join(directory, 'accounts.sqlite');
-  const initial = createAccountApi({ database }); const old = client(initial);
-  const registered = await old.call('POST', 'auth/register', { username: 'legacy', password });
-  const cookie = old.cookie; const id = registered.data.user.id; initial.close();
-  const messages = []; const api = createAccountApi({ database, sendEmail: async (...message) => messages.push(message) });
-  t.after(api.close); const browser = client(api); const options = { cookieOverride: cookie };
+  const initial = createAccountApi({ database });
+  const old = client(initial);
+  let id;
+  try {
+    const registered = await old.call('POST', 'auth/register', { username: 'legacy', password });
+    id = registered.data.user.id;
+  } finally {
+    initial.close();
+  }
+  const messages = [];
+  api = createAccountApi({ database, sendEmail: async (...message) => messages.push(message) });
+  const browser = client(api);
+  const options = { cookieOverride: old.cookie };
   assert.equal((await browser.call('POST', 'auth/send-code', { email: 'legacy@example.test', purpose: 'bind' }, options)).status, 200);
   assert.equal((await browser.call('PUT', 'auth/email', { accountId: id, email: 'legacy@example.test', code: messages[0][1] }, options)).data.user.email, 'legacy@example.test');
   assert.equal((await browser.call('POST', 'auth/send-code', { email: 'legacy@example.test', purpose: 'reset' })).status, 200);
@@ -204,7 +265,13 @@ test('only administrators can promote users and promotion is visible after login
   assert.equal((await reader.call('PUT', 'admin/role', { id, role: 'admin' })).status, 403);
   assert.equal((await guest.call('PUT', 'admin/role', { id, role: 'admin' })).status, 401);
   await admin.call('POST', 'auth/login', { login: 'admin', password });
-  assert.equal((await admin.call('PUT', 'admin/role', { id, role: 'admin' })).status, 200);
+  // The promotion completes while the member's new password is still being hashed.
+  const [reset, promotion] = await Promise.all([
+    admin.call('PUT', 'admin/reset-password', { id, password: replacement }),
+    admin.call('PUT', 'admin/role', { id, role: 'admin' }),
+  ]);
+  assert.equal(promotion.status, 200);
+  assert.equal(reset.status, 409);
   assert.equal((await reader.call('GET', 'auth/me')).data.user, null);
   assert.equal((await reader.call('POST', 'auth/login', { login: 'promoteme', password })).data.user.role, 'admin');
   assert.equal((await reader.call('GET', 'admin/users')).status, 200);
@@ -226,7 +293,7 @@ test('syncs private GRE banks and progress per account across endpoints', async 
 
   const zipBytes = Buffer.from(await (await writeBundle(sampleBank, new Map())).arrayBuffer());
   async function rawCall(userClient, method, path, bodyBytes, contentType = 'application/zip') {
-    const request = Readable.from(bodyBytes ? [bodyBytes] : []);
+    const request = Readable.from(bodyBytes ?? []);
     request.url = `/api/${path}`;
     request.method = method;
     request.headers = { host: '127.0.0.1:4173', origin: site, cookie: userClient.cookie, 'content-type': contentType };
@@ -243,6 +310,8 @@ test('syncs private GRE banks and progress per account across endpoints', async 
 
   const upload = await rawCall(first, 'PUT', `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`, zipBytes);
   assert.equal(upload.status, 200);
+  assert.equal((await rawCall(first, 'PUT', `gre/bank?id=${sampleBank.bank_id}`, zipBytes)).status, 409);
+  assert.equal((await rawCall(second, 'PUT', `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`, zipBytes)).status, 409);
   const badUpload = await rawCall(first, 'PUT', `gre/bank?id=wrong-id&accountId=${userA.id}`, zipBytes);
   assert.equal(badUpload.status, 400);
 
@@ -261,15 +330,32 @@ test('syncs private GRE banks and progress per account across endpoints', async 
   assert.equal(syncA.data.progress.length, 1);
   assert.equal(syncA.data.progress[0].attempts[0].starred, true);
 
-  const downloadA = await rawCall(first, 'GET', `gre/bank?id=${sampleBank.bank_id}`);
+  const downloadA = await rawCall(first, 'GET', `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`);
   assert.equal(downloadA.status, 200);
   assert.deepEqual(Buffer.from(downloadA.body), zipBytes);
 
+  const scopedSync = await rawCall(first, 'GET', `gre/sync?accountId=${userA.id}`);
+  assert.equal(scopedSync.status, 200);
+  assert.deepEqual(JSON.parse(scopedSync.body), syncA.data);
+  for (const path of [`gre/sync?accountId=${userA.id}`, `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`]) {
+    assert.equal((await rawCall(second, 'GET', path)).status, 409);
+    assert.equal((await rawCall(client(api), 'GET', path)).status, 401);
+  }
+  assert.equal((await rawCall(second, 'GET', 'gre/sync?accountId=')).status, 409);
   const syncB = await second.call('GET', 'gre/sync');
   assert.deepEqual(syncB.data, { banks: [], progress: [] });
   assert.equal((await rawCall(second, 'GET', `gre/bank?id=${sampleBank.bank_id}`)).status, 404);
 
   const deleted = await first.call('POST', 'gre/delete-bank', { accountId: userA.id, bankId: sampleBank.bank_id });
   assert.equal(deleted.status, 200);
+  assert.deepEqual((await first.call('GET', 'gre/sync')).data, { banks: [], progress: [] });
+
+  async function* uploadDuringLogout() {
+    yield zipBytes;
+    assert.equal((await first.call('POST', 'auth/logout', { accountId: userA.id })).status, 200);
+  }
+  const interrupted = await rawCall(first, 'PUT', `gre/bank?id=${sampleBank.bank_id}&accountId=${userA.id}`, uploadDuringLogout());
+  assert.equal(interrupted.status, 401);
+  assert.equal((await first.call('POST', 'auth/login', { login: userA.username, password })).status, 200);
   assert.deepEqual((await first.call('GET', 'gre/sync')).data, { banks: [], progress: [] });
 });

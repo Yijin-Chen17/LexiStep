@@ -1,4 +1,4 @@
-import { PLAN_DEFAULTS } from '../../../shared/study-snapshot.ts';
+import { greCounts, HISTORY_LIMIT, PLAN_DEFAULTS } from '../../../shared/study-snapshot.ts';
 import type { DailyCheckin, GreDailyStats, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { isRecord } from '../../../shared/validation.ts';
 import { downloadBlob, element } from '../dom.ts';
@@ -18,11 +18,21 @@ const DAILY_QUOTES: readonly { en: string; zh: string; word: string }[] = [
 
 function greDailyForDate(snapshot: StudySnapshot, date: string): GreDailyStats {
   const saved = snapshot.greDaily;
-  return saved?.date === date ? saved : { date, answered: 0, correct: 0, durationMs: 0, banks: [] };
+  if (saved?.date === date) return saved;
+  const archived = snapshot.greHistory?.[date];
+  const proof = snapshot.checkins?.[date]?.gre;
+  if (proof && proof.answered >= (archived?.answered ?? 0)) return { date, ...proof };
+  return { date, banks: [], ...(archived ?? { answered: 0, correct: 0, durationMs: 0 }) };
 }
 
 export function recordGreDaily(snapshot: StudySnapshot, entry: { bankTitle: string; correct: boolean; durationMs: number }, now = Date.now()): GreDailyStats {
   const current = greDailyForDate(snapshot, dailyProgress(snapshot, now).date);
+  const previous = snapshot.greDaily;
+  if (previous?.answered && previous.date !== current.date) {
+    const history = { ...snapshot.greHistory, [previous.date]: greCounts(previous) };
+    delete history[current.date];
+    snapshot.greHistory = Object.fromEntries(Object.entries(history).sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT));
+  }
   const banks = current.banks.includes(entry.bankTitle)
     ? current.banks
     : [...current.banks, entry.bankTitle].slice(0, 20);
@@ -41,7 +51,11 @@ export function checkinStreak(checkins: Readonly<Record<string, DailyCheckin>> |
   if (!checkins) return 1;
   let cursor = studyDay(date) - 1;
   let streak = 1;
-  while (Number.isFinite(cursor) && Object.hasOwn(checkins, new Date(cursor * 86_400_000).toISOString().slice(0, 10))) {
+  while (Number.isFinite(cursor)) {
+    const previous = checkins[new Date(cursor * 86_400_000).toISOString().slice(0, 10)];
+    if (!previous) break;
+    // Once every retained record is consecutive, the oldest proof carries the earlier streak.
+    if (streak === HISTORY_LIMIT) return streak + previous.streak;
     streak += 1;
     cursor -= 1;
   }
@@ -143,7 +157,16 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
     };
   }
 
-  return { date: day.date, day, gre, greGoal, vocabDone, greDone, eligible, existing, canRefresh, buildCheckin };
+  const newLeft = Math.max(0, (snapshot.plan?.newWords ?? 0) - day.normal);
+  const reviewLeft = Math.max(0, Math.min(dueReviewsCount, (snapshot.plan?.reviews ?? 0) - day.review));
+  const greLeft = Math.max(0, greGoal - gre.answered);
+  const remaining = [newLeft && `新学 ${newLeft} 词`, reviewLeft && `复习 ${reviewLeft} 词`].filter(Boolean).join('、');
+  const subtitle = existing
+    ? `连续打卡 ${existing.streak} 天 · ${canRefresh ? '有新的学习成果，可以更新证明' : existing.badge}`
+    : eligible ? `${[vocabDone && '背单词', greDone && 'GRE 刷题'].filter(Boolean).join('、')}已达标，可以领取学习完成证明。`
+    : snapshot.plan?.reviews ? `再${remaining}，或再答 ${greLeft} 道 GRE 题即可打卡。`
+    : `再答 ${greLeft} 道 GRE 题，或${snapshot.plan ? '恢复并完成' : '设置并完成'}今日词汇计划即可打卡。`;
+  return { date: day.date, day, gre, greGoal, vocabDone, greDone, eligible, existing, canRefresh, buildCheckin, subtitle, reviewLeft };
 }
 
 function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -156,7 +179,7 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
   canvas.width = 1200;
   canvas.height = 760;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) throw new Error('无法创建图片');
 
   // Background gradient (Oxford Slate)
   const bg = ctx.createLinearGradient(0, 0, 1200, 760);
@@ -197,17 +220,17 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
 
   ctx.fillStyle = '#A3ACBE';
   ctx.font = '500 18px Inter, PingFang SC, sans-serif';
-  ctx.fillText(`${checkin.date}  ·  ${userLabel}  ·  凭证 ${certificateCode(checkin)}`, 84, 194);
+  ctx.fillText(`${checkin.date}  ·  ${userLabel}  ·  凭证 ${certificateCode(checkin)}`, 84, 194, 800);
 
   // Streak & Badge pill
-  drawRoundedRect(ctx, 84, 218, 480, 46, 12);
+  drawRoundedRect(ctx, 84, 218, 750, 46, 12);
   ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
   ctx.stroke();
   ctx.fillStyle = '#FBBF24';
   ctx.font = '600 19px Inter, PingFang SC, sans-serif';
-  ctx.fillText(`★ 连续打卡 ${checkin.streak} 天  ·  ${checkin.badge}`, 104, 248);
+  ctx.fillText(`★ 连续打卡 ${checkin.streak} 天  ·  ${checkin.badge}`, 104, 248, 710);
 
   // Circular Seal on top right
   ctx.save();
@@ -244,7 +267,8 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
       main: `新学 ${checkin.vocab.normal} 词 · 复习 ${checkin.vocab.review} 词`,
       sub: checkin.vocab.quizTotal
         ? `今日检测：${checkin.vocab.quizCorrect} / ${checkin.vocab.quizTotal}（${Math.round(100 * checkin.vocab.quizCorrect / checkin.vocab.quizTotal)}%）`
-        : checkin.vocab.sampleTerms.length ? `今日掌握：${checkin.vocab.sampleTerms.slice(0, 3).map((t) => t.split(' · ')[0]).join(' / ')}` : '已完成今日词汇计划',
+        : checkin.vocab.sampleTerms.length ? `今日掌握 · ${checkin.vocab.sampleTerms.slice(0, 3).map((t) => t.split(' · ')[0]).join(' / ')}`
+        : checkin.modes.includes('vocab') ? '已完成今日词汇计划' : '今日词汇计划未达标',
       done: checkin.modes.includes('vocab'),
     },
     {
@@ -269,10 +293,10 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
     ctx.fillText(`${card.title}${card.done ? '  ✓ 已达标' : ''}`, card.x + 26, 336);
     ctx.fillStyle = '#EDF0F5';
     ctx.font = '700 26px Inter, PingFang SC, sans-serif';
-    ctx.fillText(card.main, card.x + 26, 386);
+    ctx.fillText(card.main, card.x + 26, 386, 448);
     ctx.fillStyle = '#A3ACBE';
     ctx.font = '400 17px Inter, PingFang SC, sans-serif';
-    ctx.fillText(card.sub.slice(0, 38), card.x + 26, 434);
+    ctx.fillText(card.sub.slice(0, 38), card.x + 26, 434, 448);
   }
 
   // Quote box
@@ -291,9 +315,7 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
   ctx.font = '400 18px Inter, PingFang SC, sans-serif';
   ctx.fillText(quote.zh, 112, 634);
 
-  canvas.toBlob((blob) => {
-    if (blob) downloadBlob(blob, `lexistep-checkin-${checkin.date}.png`);
-  }, 'image/png');
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
 }
 
 export function renderCheckinHistory(row: HTMLElement, checkins: StudySnapshot['checkins'], open: (record: DailyCheckin) => void) {
@@ -373,6 +395,8 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
         <p class="checkin-quote-zh" id="checkin-quote-zh"></p>
       </blockquote>
 
+      <p id="checkin-export-status" role="status" hidden></p>
+      <textarea aria-label="打卡战报" rows="5" readonly hidden></textarea>
       <div class="dialog-actions checkin-actions">
         <button type="button" class="outline-button" id="checkin-copy">复制战报</button>
         <button type="button" class="primary-button" id="checkin-download">保存证明图片 (PNG)</button>
@@ -408,8 +432,18 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
     qIndex = (qIndex + 1) % DAILY_QUOTES.length;
     renderQuote();
   });
-  dialog.querySelector('#checkin-download')?.addEventListener('click', () => {
-    renderCertificatePng(checkin, userLabel, DAILY_QUOTES[qIndex % DAILY_QUOTES.length]);
+  const status = element(dialog, '#checkin-export-status');
+  const fallback = element<HTMLTextAreaElement>(dialog, 'textarea');
+  dialog.querySelector('#checkin-download')?.addEventListener('click', async () => {
+    try {
+      const blob = await renderCertificatePng(checkin, userLabel, DAILY_QUOTES[qIndex % DAILY_QUOTES.length]);
+      if (!blob) throw new Error('无法导出图片');
+      downloadBlob(blob, `lexistep-checkin-${checkin.date}.png`);
+      status.hidden = true;
+    } catch {
+      status.hidden = false;
+      status.textContent = '当前浏览器无法导出图片，请复制战报或截图保存。';
+    }
   });
   const copyBtn = dialog.querySelector<HTMLButtonElement>('#checkin-copy')!;
   copyBtn.addEventListener('click', async () => {
@@ -418,15 +452,20 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       `【LexiStep 每日学习打卡】${checkin.date}（${certId}）`,
       `称号：${checkin.badge} · 连续打卡 ${checkin.streak} 天`,
       `背单词：新学 ${checkin.vocab.normal} 词，复习 ${checkin.vocab.review} 词`,
+      checkin.vocab.quizTotal ? `今日检测答对 ${checkin.vocab.quizCorrect} / ${checkin.vocab.quizTotal} 词` : '',
       checkin.gre.answered ? `GRE 刷题：作答 ${checkin.gre.answered} 题，正确率 ${greAcc}` : '',
       `“${q.en}” — ${q.zh}`,
     ].filter(Boolean).join('\n');
     try {
       await navigator.clipboard.writeText(summary);
+      fallback.hidden = status.hidden = true;
       copyBtn.textContent = '✓ 已复制';
       setTimeout(() => { copyBtn.textContent = '复制战报'; }, 2000);
     } catch {
-      copyBtn.textContent = '复制失败';
+      fallback.hidden = status.hidden = false;
+      status.textContent = '浏览器未允许自动复制，请手动复制以下战报。';
+      fallback.value = summary;
+      fallback.select();
     }
   });
   dialog.querySelector('#checkin-close')?.addEventListener('click', () => dialog.close());

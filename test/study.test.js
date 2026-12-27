@@ -1,5 +1,6 @@
 import { indexWords, searchWords } from '../client/src/vocabulary/list.ts';
-import { normalizeSpelling, spellingRound } from '../client/src/vocabulary/spelling.ts';
+import { normalizeSpelling, spellingFeedback, spellingRound } from '../client/src/vocabulary/spelling.ts';
+import { practiceGroups } from '../client/src/vocabulary/practice-groups.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -421,6 +422,41 @@ test('spelling rounds skip missing definitions, sample without replacement and a
   assert.notEqual(normalizeSpelling('re-sign'), normalizeSpelling('resign'));
 });
 
+test('spelling feedback compares normalized characters, punctuation and word boundaries', () => {
+  assert.equal(spellingFeedback('ＤＯＮ’Ｔ   STOP', "don't stop"), '');
+  assert.equal(spellingFeedback('dont', "don't"), "第 4 位应为「'」");
+  assert.equal(spellingFeedback('icecream', 'ice cream'), '第 4 位应为空格');
+  assert.equal(spellingFeedback('lis', 'listen'), '末尾少写了 3 个字符');
+  assert.equal(spellingFeedback('reads', 'read'), '末尾多写了 1 个字符');
+});
+
+test('flashcard and spelling groups draw without replacement and retain unresolved misses across retries', () => {
+  const words = readVocabulary('alpha,甲\nbeta,乙\ngamma,丙\ndelta,丁\nempty,\necho,戊');
+  const session = practiceGroups(words, 2, () => 0);
+  assert.equal(session.total, 5);
+  const first = session.nextGroup();
+  assert.equal(session.groupNumber, 1);
+  session.record(first[0], false);
+  session.record(first[1], false);
+  session.record(first[0], false);
+  session.record(first[1], true);
+  assert.deepEqual([...session.missed], [first[0]]);
+  assert.equal(session.remaining, 3);
+  const second = session.nextGroup();
+  session.record(second[0], true);
+  session.record(second[1], false);
+  const third = session.nextGroup();
+  assert.equal(session.groupNumber, 3);
+  assert.equal(session.remaining, 0);
+  assert.equal(third.length, 1);
+  assert.deepEqual(new Set([...first, ...second, ...third]), new Set(words.filter((word) => word.senses.length)));
+  assert.deepEqual(session.nextGroup(), []);
+  assert.deepEqual([...session.missed], [first[0], second[1]]);
+  const retry = practiceGroups([...session.missed], 2);
+  assert.deepEqual(new Set(retry.nextGroup()), session.missed);
+  assert.throws(() => practiceGroups(words, 0), RangeError);
+});
+
 test('indexed search includes personal meanings, full-width text and updates after edits', () => {
   const words = readVocabulary('alpha,甲\nbeta,乙');
   const progress = createProgress();
@@ -431,6 +467,13 @@ test('indexed search includes personal meanings, full-width text and updates aft
   delete progress.meanings.alpha;
   assert.deepEqual(searchWords(indexWords(words, progress), '第一位'), []);
   assert.deepEqual(searchWords(index, '乙'), [words[1]]);
+});
+
+test('search accepts the same apostrophe and spacing variants as spelling without dropping punctuation', () => {
+  const words = readVocabulary("don't panic,别慌\nre-sign,重新签署\nresign,辞职");
+  const index = indexWords(words, createProgress());
+  assert.deepEqual(searchWords(index, 'ＤＯＮ’Ｔ    Panic'), [words[0]]);
+  assert.deepEqual(searchWords(index, 'resign'), [words[2]]);
 });
 
 test('sampling a small round avoids shuffling the whole deck even with repeated random values', () => {

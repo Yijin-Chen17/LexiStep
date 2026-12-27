@@ -1,19 +1,22 @@
 import { isCorrect, makeChoices, normalizeAnswer, personalMeaning, readVocabulary } from '../vocabulary/vocabulary.ts';
-import { isAnswerMode, isCardMode, BUILTIN_ID, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
+import { isAnswerMode, isCardMode, BUILTIN_ID, HISTORY_LIMIT, STORAGE_KEY, PLAN_DEFAULTS, PLAN_LIMITS, createSnapshot, parseSnapshot, validatePlan } from '../../../shared/study-snapshot.ts';
 import {
-  beginLearning, completeLegacyCheckpoints, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
+  beginLearning, completeLegacyCheckpoints, createProgress, dailyAllowance, dailyProgress, deckLearnedCount, deckSections, initializeReviewHistory, learningAllowance, newPrompt, pruneReviewRound,
   refillLearning, restoreProgress, settleDailyQuestion, settleLearning, startRound, wordForPractice,
 } from '../vocabulary/study.ts';
 import { accountRequest, AccountRequestError, setupAccountUi } from './account-ui.ts';
+import { createAccountProgress, guestImport } from './account-progress.ts';
 import { dueReviews, recallEstimate, reviewLoad, studyDay } from '../vocabulary/review.ts';
 import { rememberWord, selectLearningWord } from '../vocabulary/learning.ts';
 import { indexWords, searchWords } from '../vocabulary/list.ts';
 import { cardLabels, mountCard, openSprint } from '../vocabulary/flashcards.ts';
 import { openSpellingChallenge } from '../vocabulary/spelling.ts';
-import { openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
+import { dailyQuizRound, openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts';
+import { activitySummary, renderWeek, showActivityCalendar } from './activity.ts';
+import { renderPersonalBanks, renderPersonalWords } from './personal-library.ts';
+import { setupVocabularyImport } from './vocabulary-import.ts';
 import { greRouteInfo } from '../gre/routes.ts';
-import { greStorage, hasGuestGreData, migrateGuestGreData } from '../gre/storage.ts';
-import { pushGreDeleteBank, syncGreAccount } from '../gre/sync.ts';
+import { sha256Hex } from '../gre/crypto.ts';
 import { evaluateCheckin, recordGreDaily, renderCheckinHistory, showCheckinModal } from './checkin.ts';
 import { attachPronunciation, canPronounce, preloadPronunciation, stopPronunciation } from './pronunciation.ts';
 import { setupTheme } from './theme.ts';
@@ -32,21 +35,17 @@ function hasKey<T extends object>(value: T, key: string | undefined): key is Ext
 const view = element(document, '#view');
 const notice = element(document, '#storage-notice');
 const dialog = element<HTMLDialogElement>(document, '#import-dialog');
-const importForm = element<HTMLFormElement>(document, '#import-form');
-const importError = element(document, '#import-error');
 const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
+const unavailableDeck: VocabularyDeck = { id: BUILTIN_ID, name: '内置词库暂不可用', eligible: [], words: [], byId: new Map() };
 const pageNames = { home: '首页', words: '背单词', practice: '单词学习', quiz: '今日检测', vocabulary: '词库', review: '错题本', settings: '学习设置', 'account-settings': '设置与偏好', 'admin-users': '用户管理', 'admin-books': '公共资料管理', library: '公共资料库', 'my-words': '我的单词本', 'my-banks': '我的题库', 'public-words': '公共单词本', 'public-banks': '公共题库' };
 let snapshot = createSnapshot();
 let lastSaved: string | null = null;
 let account: AccountUser | null = null;
 let accountUi: ReturnType<typeof setupAccountUi> | undefined;
-let accountRevision = 0;
-let accountSaved: string | null = null;
-let accountWanted: string | null = null;
-let accountQueue = Promise.resolve(true);
+let accountProgress: ReturnType<typeof createAccountProgress> | undefined;
 let progress: VocabularyProgress;
 let deck: VocabularyDeck;
 let initialized = false;
@@ -64,7 +63,7 @@ let composing = false;
 let compositionEndedAt = -Infinity;
 let roundSequence = 0;
 let visibleDate = '';
-let savingPlan = false;
+let savingSnapshot = false;
 let greMount: AbortController | undefined;
 let greRoute = '';
 let learningTimer: number | undefined;
@@ -85,8 +84,11 @@ function updateStorageNotice(message = '') {
   element(document, '#storage-label').textContent = message ? '进度暂存在此页面' : account ? '进度同步至账号' : '游客进度保存在本机';
 }
 
-function persist(next = snapshot) {
-  if (account) return persistAccount(next);
+function persist() {
+  return accountProgress ? accountProgress.save(snapshot) : persistGuest(snapshot);
+}
+
+function persistGuest(next: StudySnapshot) {
   try {
     const latest = localStorage.getItem(STORAGE_KEY);
     if (latest !== lastSaved) {
@@ -107,50 +109,23 @@ function persist(next = snapshot) {
   }
 }
 
-function persistAccount(next: StudySnapshot) {
-  if (!account) return Promise.resolve(false);
-  const accountId = account.id;
-  const serialized = JSON.stringify(next);
-  const isCurrent = next === snapshot;
-  if (isCurrent) accountWanted = serialized;
-  accountQueue = accountQueue.then(async () => {
-    if (isCurrent && serialized !== accountWanted) return true;
-    if (serialized === accountSaved) return true;
-    try {
-      const result = await accountRequest('progress', { method: 'PUT', body: {
-        accountId, revision: accountRevision, snapshot: JSON.parse(serialized),
-      } });
-      accountRevision = result.revision;
-      accountSaved = serialized;
-      updateStorageNotice();
-      return true;
-    } catch (error) {
-      const stale = error instanceof AccountRequestError && (error.status === 401 || error.status === 409);
-      updateStorageNotice(stale ? error.message : '账号进度暂未保存。请检查连接，继续操作时会重试。');
-      return false;
-    }
-  });
-  return accountQueue;
-}
-
-async function flushAccountProgress() {
-  await accountQueue;
-  return accountWanted === null || accountWanted === accountSaved || persistAccount(snapshot);
-}
-
-function hasStudy(data: StudySnapshot) {
-  return Object.keys(data.imports).length > 0 || Object.values(data.decks).some((item) => isRecord(item) && (
-    item.offset || (Array.isArray(item.difficult) && item.difficult.length) || isRecord(item.learning) || isRecord(item.learnedToday) ||
-    (isRecord(item.meanings) && Object.keys(item.meanings).length) || (Array.isArray(item.mistakes) && item.mistakes.length) ||
-    (isRecord(item.normal) && (item.normal.input || item.normal.feedback)) ||
-    (isRecord(item.review) && Array.isArray(item.review.results) && item.review.results.length)
-  ));
+async function replaceSnapshot(next: StudySnapshot) {
+  if (savingSnapshot) return false;
+  savingSnapshot = true;
+  view.inert = true;
+  try {
+    const saved = accountProgress ? await accountProgress.replace(next) : persistGuest(next);
+    if (saved) snapshot = next;
+    return saved;
+  } finally {
+    view.inert = false;
+    savingSnapshot = false;
+  }
 }
 
 function guestStudy() {
   try {
-    const guest = parseSnapshot(localStorage.getItem(STORAGE_KEY));
-    if (hasStudy(guest) || (guest.plan && !snapshot.plan)) return guest;
+    return guestImport(snapshot, parseSnapshot(localStorage.getItem(STORAGE_KEY)));
   } catch {
     // Unavailable guest data does not affect account progress.
   }
@@ -163,9 +138,7 @@ function makeDeck(id: string, name: string, csv: string): VocabularyDeck {
 }
 
 async function vocabularyId(csv: string) {
-  if (!globalThis.crypto?.subtle) return `csv-${(await accountRequest('shared/digest', { method: 'POST', body: { csv } })).digest}`;
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(csv));
-  return `csv-${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  return `csv-${await sha256Hex(new TextEncoder().encode(csv))}`;
 }
 
 function getDeck(id: string) {
@@ -181,9 +154,12 @@ function activateDeck(id: string) {
   } catch {
     announce('已保存的词库无法读取，已载入 GRE 词库。');
   }
-  const fallback = deckCache.get(BUILTIN_ID);
-  if (!fallback) throw new Error('内置词库尚未载入。');
-  deck = selected ?? fallback;
+  deck = selected ?? deckCache.get(BUILTIN_ID) ?? unavailableDeck;
+  if (deck === unavailableDeck) {
+    // Never restore against an empty word list. That would erase the saved deck on the next GRE write.
+    progress = createProgress();
+    return;
+  }
   if (deck.id !== id) snapshot.practiceKind = 'normal';
   snapshot.activeDeck = deck.id;
   progress = restoreProgress(snapshot.decks[deck.id], deck);
@@ -191,6 +167,7 @@ function activateDeck(id: string) {
   if (!progress.review) snapshot.practiceKind = 'normal';
   listQueries.vocabulary = listQueries.review = '';
   vocabFilter = 'all';
+  unitFilter = 'all';
 }
 
 function csvCell(value: string) {
@@ -203,41 +180,17 @@ function downloadVocabularyCsv(filename: string, words: readonly VocabularyWord[
   downloadBlob(blob, filename);
 }
 
-function dateFromStudyDay(day: number) {
-  return new Date(day * 86_400_000).toISOString().slice(0, 10);
-}
-
-function studyStatsSummary(now = Date.now()) {
-  const day = dailyProgress(snapshot, now);
-  const history: Record<string, { normal: number; review: number }> = { ...(snapshot.history ?? {}) };
-  if (day.normal > 0 || day.review > 0) history[day.date] = { normal: day.normal, review: day.review };
-  const activeDates = new Set([
-    ...Object.entries(history).filter(([, count]) => count.normal > 0 || count.review > 0).map(([date]) => date),
-    ...Object.keys(snapshot.checkins ?? {}),
-  ]);
-  const activeDaysSet = new Set([...activeDates].map((date) => studyDay(date)));
-  const todayNum = studyDay(day.date);
-  let cursor = activeDaysSet.has(todayNum) ? todayNum : activeDaysSet.has(todayNum - 1) ? todayNum - 1 : -1;
-  let streak = 0;
-  while (cursor >= 0 && activeDaysSet.has(cursor)) {
-    streak += 1;
-    cursor -= 1;
-  }
-  const recentDays = Array.from({ length: 7 }, (_, idx) => {
-    const num = todayNum - (6 - idx);
-    const date = dateFromStudyDay(num);
-    const counts = history[date] ?? { normal: 0, review: 0 };
-    return { date, label: date.slice(5), normal: counts.normal, review: counts.review, total: counts.normal + counts.review };
-  });
-  let totalMastered = 0;
+function studyStatsSummary(currentLearned: number, now = Date.now()) {
+  const { studyDays, streak, recentDays } = activitySummary(snapshot, dailyProgress(snapshot, now).date);
+  let totalMastered = currentLearned;
   for (const [id, entry] of Object.entries(snapshot.decks)) {
+    if (id === deck.id) continue;
     let sourceDeck;
     try { sourceDeck = getDeck(id); } catch { continue; }
     if (!sourceDeck || !isRecord(entry)) continue;
-    const restored = id === deck.id ? progress : restoreProgress(entry, sourceDeck);
-    totalMastered += deckLearnedCount(restored, sourceDeck);
+    totalMastered += deckLearnedCount(restoreProgress(entry, sourceDeck), sourceDeck);
   }
-  return { studyDays: activeDates.size, streak, totalMastered, recentDays };
+  return { studyDays, streak, totalMastered, recentDays };
 }
 
 function currentCheckinState(includeSamples = false, now = Date.now()) {
@@ -256,20 +209,63 @@ function openCheckin(record: DailyCheckin) {
   showCheckinModal(record, userDisplayLabel());
 }
 
-function performCheckin() {
+function openCalendar(date?: string) {
+  showActivityCalendar(activitySummary(snapshot, dailyProgress(snapshot).date), openCheckin, date);
+}
+
+function renderHistory(row: HTMLElement) {
+  renderCheckinHistory(row, snapshot.checkins, openCheckin);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'text-button';
+  button.textContent = '打卡日历';
+  button.onclick = () => openCalendar();
+  row.append(button);
+  row.hidden = false;
+}
+
+async function performCheckin() {
   const state = currentCheckinState(true);
-  if (!state.eligible && !state.existing) return;
-  let record = state.existing;
-  if (!record || state.canRefresh) {
-    record = state.buildCheckin();
-    snapshot.checkins = { ...(snapshot.checkins ?? {}), [state.date]: record };
-    void persist();
-    if (currentPage === 'words') {
-      renderWords();
-      element(view, '#words-checkin-btn').focus({ preventScroll: true });
-    }
+  if (!state.eligible && !state.existing) return refreshDailyView();
+  if (state.existing && !state.canRefresh) return openCheckin(state.existing);
+  const record = state.buildCheckin();
+  const route = activeRoute;
+  const entries = { ...snapshot.checkins, [state.date]: record };
+  const checkins = Object.fromEntries(Object.entries(entries).sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT));
+  const saved = await replaceSnapshot({ ...snapshot, checkins });
+  if (activeRoute !== route) return updatePage();
+  if (!saved) {
+    const message = '打卡未保存，请检查存储或连接后重试。';
+    announce(message);
+    const status = view.querySelector('#words-checkin-status, #home-checkin-status, #gre-checkin-status, #completion-checkin-status');
+    if (status) status.textContent = message;
+    return;
   }
-  if (record) openCheckin(record);
+  if (currentPage === 'words' || currentPage === 'home') {
+    if (currentPage === 'words') renderWords();
+    else renderHome();
+    element(view, `#${currentPage}-checkin-btn`).focus({ preventScroll: true });
+  } else if (view.querySelector('#completion-checkin')) {
+    const button = element(view, '#completion-checkin');
+    element(view, '#completion-checkin-status').textContent = '';
+    button.textContent = '查看今日证明';
+    button.focus({ preventScroll: true });
+  }
+  openCheckin(record);
+}
+
+function checkinBanner(page: 'words' | 'home', state: ReturnType<typeof evaluateCheckin>) {
+  const { existing, eligible, canRefresh } = state;
+  const label = canRefresh ? '更新完成证明' : existing ? '查看完成证明' : eligible ? '立即打卡' : '待达标解锁';
+  const action = canRefresh || (eligible && !existing);
+  return `<section class="checkin-banner${existing ? ' is-checked' : eligible ? ' is-ready' : ''}" aria-labelledby="${page}-checkin-label">
+    <span class="checkin-icon">${icon('check')}</span>
+    <div class="checkin-banner-copy">
+      <h2 id="${page}-checkin-label">${existing ? '今日已打卡' : eligible ? '今日目标已达成' : '今日打卡'}</h2>
+      <p id="${page}-checkin-status" role="status"></p>
+    </div>
+    <button type="button" id="${page}-checkin-btn" class="${action ? 'primary-button' : 'outline-button'}" ${eligible || existing ? '' : 'disabled'}>${label}</button>
+  </section>`;
 }
 
 function prepareStudyProgress() {
@@ -300,7 +296,7 @@ function nextReviewDeck(today: number) {
   let selected = current ? deck.id : null;
   let lowestRecall = current ? recallEstimate(current, today) : Infinity;
   for (const [id, entry] of Object.entries(snapshot.decks)) {
-    if (id === deck.id) continue;
+    if (id === deck.id || (id === BUILTIN_ID && !deckCache.has(id))) continue;
     const first = dueReviews(entry, today, 1)[0];
     if (!first) continue;
     const recall = recallEstimate(first, today);
@@ -313,14 +309,15 @@ function nextReviewDeck(today: number) {
 }
 
 function navigate(page: string, focusAnswer = false) {
-  if (savingPlan) return;
+  if (savingSnapshot) return;
   if (activeRoute !== page) history.pushState({ route: page }, '', location.pathname + location.search);
   activeRoute = page;
   updatePage(focusAnswer);
 }
 
 function updatePage(focusAnswer = false) {
-  if (!initialized || savingPlan) return;
+  if (!initialized || savingSnapshot) return;
+  accountProgress?.flushDraft();
   window.clearTimeout(learningTimer);
   const route = activeRoute;
   const gre = greRouteInfo(route);
@@ -338,8 +335,9 @@ function updatePage(focusAnswer = false) {
   const personalLibrary = page === 'my-words' || page === 'my-banks';
   buttonAccountActive(page === 'account-settings');
   const inside = page !== 'home' && !gre && !accountPage && !personalLibrary;
-  const setup = inside && !snapshot.plan;
-  const practice = (page === 'practice' || page === 'quiz') && !setup;
+  const unavailable = inside && deck === unavailableDeck && page !== 'settings';
+  const setup = inside && !unavailable && !snapshot.plan && page !== 'vocabulary';
+  const practice = (page === 'practice' || page === 'quiz') && !setup && !unavailable;
   const focused = practice || !!gre?.practice;
   if (!focused && app.classList.contains('is-practicing')) {
     document.documentElement.classList.remove('focus-layout');
@@ -352,9 +350,9 @@ function updatePage(focusAnswer = false) {
   const title = gre ? 'GRE 刷题' : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
   element(document, '#page-name').textContent = title;
   document.title = `LexiStep · ${title}`;
-  element(document, '#module-nav').hidden = !inside || setup;
-  element(document, '#sidebar-deck').hidden = !inside || setup;
-  element(document, '#mobile-import').hidden = !inside || setup || practice;
+  element(document, '#module-nav').hidden = !inside || setup || unavailable;
+  element(document, '#sidebar-deck').hidden = !inside || setup || unavailable;
+  element(document, '#mobile-import').hidden = !inside || setup || unavailable || practice;
   if (page === 'my-words' || page === 'my-banks') element<HTMLDetailsElement>(document, '#my-library-nav').open = true;
   if (page === 'public-words' || page === 'public-banks') element<HTMLDetailsElement>(document, '#public-library-nav').open = true;
   updateFullscreen();
@@ -363,6 +361,25 @@ function updatePage(focusAnswer = false) {
     else link.removeAttribute('aria-current');
   }
   visibleDate = dailyProgress(snapshot).date;
+  if (unavailable) {
+    view.innerHTML = `<div class="loading" role="alert"><p>暂时无法读取内置词库。原有学习记录已保留，可以先使用其他单词本或练习 GRE。</p>
+      <button class="outline-button" type="button" id="retry-load">重新加载词库</button>
+      <a class="outline-button" href="#my-words">我的单词本</a>
+      <a class="outline-button" href="#gre">GRE 刷题</a></div>`;
+    const retry = element<HTMLButtonElement>(view, '#retry-load');
+    retry.onclick = async () => {
+      retry.disabled = true;
+      retry.textContent = '正在读取…';
+      if (await loadBuiltin()) {
+        if (deck === unavailableDeck) activateDeck(snapshot.activeDeck);
+        if (retry.isConnected || currentPage === 'home' || currentPage === 'my-words') updatePage();
+      } else {
+        retry.textContent = '读取失败，再试一次';
+        retry.disabled = false;
+      }
+    };
+    return;
+  }
   if (gre) {
     const { signal } = greMount = new AbortController();
     view.innerHTML = '<p class="loading" role="status">正在打开 GRE 刷题…</p>';
@@ -389,7 +406,7 @@ function updatePage(focusAnswer = false) {
               void persist();
             },
             onCheckin: performCheckin,
-            renderHistory: (row) => renderCheckinHistory(row, snapshot.checkins, openCheckin),
+            renderHistory,
           };
         },
       });
@@ -402,7 +419,11 @@ function updatePage(focusAnswer = false) {
   }
   updateSidebar();
   if (personalLibrary) { void renderPersonalLibrary(page); return; }
-  if (accountPage) { accountUi?.openPage(page, view); return; }
+  if (accountPage) {
+    if (accountUi) accountUi.openPage(page, view);
+    else view.innerHTML = '<div class="loading" role="alert"><p>账号服务暂时不可用，请刷新页面重试。</p><a class="outline-button" href="#home">返回首页</a></div>';
+    return;
+  }
   if (!inside) renderHome();
   else if (setup || page === 'settings') renderPlanSettings(setup);
   else if (page === 'words') renderWords();
@@ -416,87 +437,64 @@ function updatePage(focusAnswer = false) {
 }
 
 async function renderPersonalLibrary(page: 'my-words' | 'my-banks') {
+  if (activeRoute !== page) return;
   const words = page === 'my-words';
   const importedNotice = words ? justImportedWordDeck : null;
   if (words) justImportedWordDeck = null;
-  view.innerHTML = `<section class="list-page"><header class="page-intro"><div><h1>${words ? '我的单词本' : '我的题库'}</h1><p class="page-subtitle">管理已添加的${words ? '单词本' : '题库'}。</p></div><a class="outline-button" href="#${words ? 'public-words' : 'public-banks'}">浏览公共资料</a></header>
-    ${importedNotice ? `<div class="library-banner" role="status"><p>已添加「${importedNotice.replace(/[<>&]/g, '')}」并设为当前词库。</p><a class="primary-button" href="#words">去背单词</a></div>` : ''}
-    <div class="gre-bank-list" id="personal-list"></div><p id="personal-status" role="status"></p></section>`;
+  view.innerHTML = `<section class="list-page personal-library">
+    <header class="page-intro"><div><h1>${words ? '我的单词本' : '我的题库'}</h1>
+      <p class="page-subtitle">${words ? '切换词库、查看学习进度或导出单词。' : '查看练习进度、继续答题或导出题包。'}</p></div>
+      <div class="gre-actions">
+        <a class="outline-button" href="#${words ? 'public-words' : 'public-banks'}">浏览公共资料</a>
+        ${words ? '<button class="primary-button" type="button" data-action="import">导入 CSV</button>'
+          : '<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a>'}
+      </div>
+    </header>
+    ${importedNotice ? '<div class="library-banner" role="status"><p></p><a class="primary-button" href="#words">去背单词</a></div>' : ''}
+    <p id="personal-status" role="status"></p><div id="personal-list"></div>
+  </section>`;
   const list = element(view, '#personal-list');
   const status = element(view, '#personal-status');
-  const store = greStorage(account?.id);
-  const banks = words ? [] : await store.listBanks();
-  if (activeRoute !== page) return;
-  if (words) {
-    const allDecks = [{ id: BUILTIN_ID, name: 'GRE 词库（内置）', builtin: true },
-      ...Object.entries(snapshot.imports).map(([id, item]) => ({ id, name: item.name, builtin: false }))];
-    for (const entry of allDecks) {
-      let sourceDeck: VocabularyDeck | undefined;
-      try { sourceDeck = getDeck(entry.id); } catch { sourceDeck = undefined; }
-      const saved = sourceDeck ? (entry.id === deck.id ? progress : restoreProgress(snapshot.decks[entry.id], sourceDeck)) : null;
-      const learnedCount = saved ? saved.offset + (saved.learning?.items.filter((item) => item.stage === 'mastered').length ?? 0) : 0;
-      const row = document.createElement('article'); row.className = 'gre-bank-row';
-      const info = document.createElement('div');
-      const name = document.createElement('h3'); name.textContent = `${entry.name}${entry.id === deck.id ? ' · 当前使用中' : ''}`;
-      const detail = document.createElement('p');
-      detail.textContent = sourceDeck
-        ? `${sourceDeck.eligible.length} 个可练习词 · 已学 ${learnedCount} 词 · ${saved?.mistakes.length ?? 0} 个错题`
-        : '词库格式异常';
-      info.append(name, detail);
-      const buttons = document.createElement('div'); buttons.className = 'gre-actions';
-      if (entry.id !== deck.id && sourceDeck) {
-        const useBtn = document.createElement('button'); useBtn.className = 'outline-button'; useBtn.type = 'button'; useBtn.textContent = '设为当前';
-        useBtn.onclick = () => { snapshot.practiceKind = 'normal'; activateDeck(entry.id); void persist(); void renderPersonalLibrary('my-words'); };
-        buttons.append(useBtn);
-      }
-      if (sourceDeck) {
-        const exportBtn = document.createElement('button'); exportBtn.className = 'outline-button'; exportBtn.type = 'button'; exportBtn.textContent = '导出 CSV';
-        exportBtn.onclick = () => downloadVocabularyCsv(`${entry.name}.csv`, sourceDeck.words.map((word) => saved ? wordForPractice(saved, word) : word));
-        const open = document.createElement('button'); open.className = 'outline-button'; open.type = 'button'; open.textContent = '查看词库';
-        open.onclick = () => { activateDeck(entry.id); void persist(); navigate('vocabulary'); };
-        buttons.append(exportBtn, open);
-      }
-      if (!entry.builtin) {
-        const remove = document.createElement('button'); remove.className = 'text-button'; remove.type = 'button'; remove.textContent = '删除';
-        remove.onclick = async () => {
-          if (!confirm(`删除「${entry.name}」及其学习记录？此操作无法撤销。`)) return;
-          remove.disabled = true;
-          try {
-            const imports = { ...snapshot.imports }; const decks = { ...snapshot.decks };
-            delete imports[entry.id]; delete decks[entry.id];
-            const next: StudySnapshot = { ...snapshot, imports, decks, activeDeck: snapshot.activeDeck === entry.id ? BUILTIN_ID : snapshot.activeDeck, practiceKind: 'normal' };
-            if (!await persist(next)) throw new Error('无法保存删除操作，请重试。');
-            snapshot = next; if (account) accountWanted = accountSaved;
-            deckCache.delete(entry.id); activateDeck(snapshot.activeDeck);
-            await renderPersonalLibrary(page);
-          } catch (error) { status.textContent = errorMessage(error); remove.disabled = false; }
-        };
-        buttons.append(remove);
-      }
-      row.append(info, buttons); list.append(row);
-    }
-    return;
-  }
-  const entries = banks.map(bank => ({ id: bank.bank_id, name: bank.title }));
-  if (!entries.length) list.textContent = '暂无题库。';
-  for (const entry of entries) {
-    const row = document.createElement('article'); row.className = 'gre-bank-row';
-    const name = document.createElement('h3'); name.textContent = entry.name;
-    const buttons = document.createElement('div'); buttons.className = 'gre-actions';
-    const open = document.createElement('button'); open.className = 'outline-button'; open.type = 'button'; open.textContent = '打开';
-    open.onclick = () => navigate(`gre/bank/${entry.id}`);
-    const remove = document.createElement('button'); remove.className = 'text-button'; remove.type = 'button'; remove.textContent = '删除';
-    remove.onclick = async () => {
-      if (!confirm(`删除「${entry.name}」及其学习记录？此操作无法撤销。`)) return;
-      remove.disabled = true;
+  if (!words) return renderPersonalBanks(list, status, account?.id, navigate);
+  if (importedNotice) element(view, '.library-banner p').textContent = `已添加「${importedNotice}」并设为当前词库。`;
+  renderPersonalWords(list, status, {
+    entries: [{ id: BUILTIN_ID, name: 'GRE 词库（内置）' },
+      ...Object.entries(snapshot.imports).map(([id, { name }]) => ({ id, name }))],
+    current: () => deck.id,
+    get(id) {
       try {
-        await store.deleteBank(entry.id);
-        await pushGreDeleteBank(account?.id, entry.id);
-        await renderPersonalLibrary(page);
-      } catch (error) { status.textContent = errorMessage(error); remove.disabled = false; }
-    };
-    buttons.append(open, remove); row.append(name, buttons); list.append(row);
-  }
+        const source = getDeck(id);
+        if (source) return { source, progress: id === deck.id ? progress : restoreProgress(snapshot.decks[id], source) };
+      } catch { return undefined; }
+    },
+    select(id, destination) {
+      if (id !== deck.id) {
+        snapshot.practiceKind = 'normal';
+        activateDeck(id);
+        void persist();
+        view.querySelector('.library-banner')?.remove();
+        status.textContent = `已切换至「${deck.name}」。`;
+      }
+      if (destination) navigate(destination);
+    },
+    async remove(id) {
+      const imports = { ...snapshot.imports };
+      const decks = { ...snapshot.decks };
+      delete imports[id];
+      delete decks[id];
+      const next = { ...snapshot, imports, decks };
+      if (next.activeDeck === id) {
+        next.activeDeck = BUILTIN_ID;
+        next.practiceKind = 'normal';
+      }
+      if (!await replaceSnapshot(next)) throw new Error('无法保存删除操作，请重试。');
+      deckCache.delete(id);
+      if (deck.id === id) activateDeck(snapshot.activeDeck);
+      view.querySelector('.library-banner')?.remove();
+      status.textContent = `已删除单词本，当前使用「${deck.name}」。`;
+    },
+    download: downloadVocabularyCsv,
+  });
 }
 
 function buttonAccountActive(active: boolean) {
@@ -550,8 +548,17 @@ function studyDateLabel(date: string) {
 }
 
 function renderHome() {
-  const day = dailyProgress(snapshot);
-  const answered = snapshot.greDaily?.date === day.date ? snapshot.greDaily.answered : 0;
+  const state = currentCheckinState();
+  const { day, gre, greGoal, reviewLeft } = state;
+  const { plan } = snapshot;
+  const activity = activitySummary(snapshot, day.date);
+  const words = deck === unavailableDeck ? '暂时无法加载内置词库，可重试或切换单词本。' : plan
+    ? `今日新学 ${day.normal} / ${plan.newWords} 词 · ${!plan.reviews ? '复习已暂停' : reviewLeft ? `待复习 ${reviewLeft} 词` : '今日暂无待复习词'}`
+    : '学习新词、安排间隔复习，完成今日检测。';
+  const practice = gre.answered ? `正确率 ${rate(gre.correct, gre.answered)}` : '支持 PDF 与题包导入';
+  const quickAction = deck === unavailableDeck ? '' : reviewLeft ? '<button class="text-button" data-action="review" type="button">立即复习</button>'
+    : plan?.reviews && progress.learning && day.normal < plan.newWords
+      ? '<button class="text-button" data-action="study-new" type="button">继续学习</button>' : '';
   view.innerHTML = `<div class="hub-page home-page">
     <header class="home-hero">
       <div class="home-heading"><time datetime="${day.date}">${studyDateLabel(day.date)}</time><h1>学习工作台</h1></div>
@@ -560,23 +567,33 @@ function renderHome() {
         <dl>
           <div><dt>新学单词</dt><dd>${day.normal}</dd></div>
           <div><dt>复习单词</dt><dd>${day.review}</dd></div>
-          <div><dt>GRE 作答</dt><dd>${answered}</dd></div>
+          <div><dt>GRE 作答</dt><dd>${gre.answered}</dd></div>
         </dl>
       </section>
     </header>
     <div class="home-modules">
       <section class="module-entry" aria-labelledby="words-title">
         <span class="module-icon">${icon('book')}</span>
-        <div><h2 id="words-title">背单词</h2><p>学习新词、安排间隔复习，完成今日检测。</p></div>
-        <a class="primary-button" href="#words">${snapshot.plan ? '进入背单词' : '设置学习计划'}${icon('arrow-right')}</a>
+        <div><h2 id="words-title">背单词</h2><p>${words}</p></div>
+        <div class="module-actions"><a class="primary-button" href="#words">${plan || deck === unavailableDeck ? '进入背单词' : '设置学习计划'}${icon('arrow-right')}</a>${quickAction}</div>
       </section>
       <section class="module-entry module-entry-gre" aria-labelledby="gre-title">
         <span class="module-icon">${icon('practice')}</span>
-        <div><h2 id="gre-title">GRE 刷题</h2><p>从 PDF 或题包建立题库，按题型练习或重练错题。</p></div>
-        <a class="outline-button" href="#gre">进入刷题${icon('arrow-right')}</a>
+        <div><h2 id="gre-title">GRE 刷题</h2><p>今日作答 ${gre.answered} / ${greGoal} 题 · ${practice}</p></div>
+        <div class="module-actions"><a class="outline-button" href="#gre">进入刷题${icon('arrow-right')}</a></div>
       </section>
     </div>
+    <div class="home-activity">
+      ${checkinBanner('home', state)}
+      <div class="activity-week"><span>近 7 天</span><div id="activity-days" role="group" aria-label="最近七天的学习与打卡情况"></div>
+        <button id="home-calendar" class="text-button" type="button">打卡日历 ${icon('arrow-right')}</button>
+      </div>
+    </div>
   </div>`;
+  element(view, '#home-checkin-status').textContent = state.subtitle;
+  element(view, '#home-checkin-btn').onclick = performCheckin;
+  element(view, '#home-calendar').onclick = () => openCalendar();
+  renderWeek(element(view, '#activity-days'), activity, openCalendar);
 }
 
 function unitSizeForPlan() {
@@ -628,8 +645,7 @@ function renderWords() {
   const day = dailyProgress(snapshot, now);
   const newLeft = learningAllowance(snapshot, now);
   const learned = quizTerms(day.date);
-  const quiz = isRecord(snapshot.quiz) && snapshot.quiz.date === day.date && isRecord(snapshot.quiz.round) ? snapshot.quiz.round : null;
-  const tested = quiz && Array.isArray(quiz.results) ? quiz.results.length : 0;
+  const tested = dailyQuizRound(snapshot, learned, now)?.results.length ?? 0;
   const reviewLeft = dailyAllowance(snapshot, 'review', now);
   const today = studyDay(day.date);
   const due = reviewLoad(snapshot.decks, today).due;
@@ -638,26 +654,20 @@ function renderWords() {
   const pending = progress.learning;
   const unitSize = unitSizeForPlan();
   const sections = deckSections(progress, deck, unitSize);
-  const learnedCount = deckLearnedCount(progress, deck);
+  const learnedCount = sections.reduce((total, section) => total + section.learned, 0);
   const remainingWords = Math.max(0, deck.eligible.length - learnedCount);
-  const canLearn = plan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (!!pending || !!newLeft);
-  const deckDone = remainingWords === 0;
+  const canLearn = plan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (!!pending?.items.length || !!newLeft);
+  const canSwitch = pending ? learningAllowance(snapshot, now, progress) > 0 : canLearn;
+  const deckDone = remainingWords === 0 && !pending;
   const activeSection = pending?.range ? sections.find((section) => section.start === pending.range!.start && section.end === pending.range!.end) : undefined;
   const newCaption = day.normal >= plan.newWords ? '今日新词目标已完成'
     : !plan.reviews ? '复习上限为 0，已暂停安排新词'
-    : pending ? (activeSection ? `继续第 ${activeSection.index + 1} 板块（第 ${activeSection.start + 1}–${activeSection.end} 词）` : '继续练习当前批次的单词')
+    : pending && canLearn ? (activeSection ? `继续第 ${activeSection.index + 1} 板块（第 ${activeSection.start + 1}–${activeSection.end} 词）` : '继续练习当前批次的单词')
     : !newLeft ? '今日新词额度已分配或复习安排较满'
     : deckDone ? '当前词库已学完' : `还可学习 ${Math.min(newLeft, remainingWords)} 个新词`;
   const reviewCaption = !plan.reviews ? '已暂停每日复习'
     : !due ? '今天没有到期单词' : due > reviewLeft ? `${due} 个到期，今天还可复习 ${withinLimit} 个` : `${due} 个到期待复习`;
   const checkin = evaluateCheckin(snapshot, due, [...learned.values()], now);
-  const remNew = Math.max(0, plan.newWords - day.normal);
-  const remRev = due > 0 ? Math.max(0, Math.min(due, plan.reviews - day.review)) : 0;
-  const checkinSubtitle = checkin.existing
-    ? `已获得 ${checkin.existing.badge} 证明（连续 ${checkin.existing.streak} 天）`
-    : checkin.eligible
-    ? '今日计划已达标，立即打卡生成学习完成证明！'
-    : `还差 ${[remNew && `${remNew} 个新词`, remRev && `${remRev} 个复习`].filter(Boolean).join(' · ') || '复习待清零'}（或刷满 ${checkin.greGoal} 道 GRE 题）即可打卡`;
   view.innerHTML = `<div class="hub-page study-dashboard">
     <header class="hub-heading page-intro"><div><h1>背单词</h1><p><time datetime="${day.date}">${studyDateLabel(day.date)}</time></p></div>
       <a class="outline-button" href="#settings">${icon('settings')}学习设置</a></header>
@@ -687,14 +697,7 @@ function renderWords() {
     <section class="sprint-entry"><div><h2>闪卡快练</h2>
       <p>看英想中、看中想英或听音回忆 · <span id="sprint-count">待巩固 ${progress.difficult.length} 词</span></p></div>
       <button class="outline-button" id="start-sprint" type="button">开始快练</button></section>
-    <section class="checkin-banner${checkin.existing ? ' is-checked' : checkin.eligible ? ' is-ready' : ''}" aria-labelledby="words-checkin-label">
-      <span class="checkin-icon">${icon('check')}</span>
-      <div class="checkin-banner-copy">
-        <h2 id="words-checkin-label">${checkin.existing ? '今日已打卡' : checkin.eligible ? '今日目标已达成' : '今日打卡'}</h2>
-        <p id="words-checkin-status"></p>
-      </div>
-      <button type="button" id="words-checkin-btn" class="${checkin.canRefresh || (checkin.eligible && !checkin.existing) ? 'primary-button' : 'outline-button'}" ${checkin.eligible || checkin.existing ? '' : 'disabled'}>${checkin.existing && !checkin.canRefresh ? '查看完成证明' : checkin.canRefresh ? '更新完成证明' : checkin.eligible ? '立即打卡' : '待达标解锁'}</button>
-    </section>
+    ${checkinBanner('words', checkin)}
     <section class="stats-panel" aria-labelledby="stats-heading">
       <h2 id="stats-heading">学习统计</h2>
       <div class="stats-kpis">
@@ -704,7 +707,7 @@ function renderWords() {
         <a href="#review" class="stats-mistake-link"><span>错题本 ${icon('arrow-right')}</span><strong id="stat-mistakes"></strong></a>
       </div>
       <div class="stats-chart-heading">
-        <h3>近 7 天学习记录</h3>
+        <h3>近 7 天词汇记录</h3>
         <div class="stats-legend" aria-hidden="true"><span class="is-new">新词</span><span class="is-review">复习</span></div>
       </div>
       <div class="stats-chart" id="stats-chart" role="img"></div>
@@ -723,19 +726,19 @@ function renderWords() {
           <label class="unit-size-label">每板块词数 <select id="unit-size-select" aria-label="每板块词数"></select></label>
         </div>
       </div>
-      <div class="unit-grid" id="unit-grid"></div>
+      <div id="unit-pages"></div>
     </section>
   </div>`;
   element(view, '#start-sprint').onclick = () => startSprint();
-  const stats = studyStatsSummary(now);
+  const stats = studyStatsSummary(learnedCount, now);
   element(view, '#stat-days').textContent = `${stats.studyDays} 天`;
   element(view, '#stat-streak').textContent = `${stats.streak} 天`;
   element(view, '#stat-mastered').textContent = `${stats.totalMastered} 词`;
   element(view, '#stat-mistakes').textContent = `${progress.mistakes.length} 词`;
-  element(view, '#words-checkin-status').textContent = checkinSubtitle;
+  element(view, '#words-checkin-status').textContent = checkin.subtitle;
   const maxTotal = Math.max(1, ...stats.recentDays.map((item) => item.total));
   const chart = element(view, '#stats-chart');
-  chart.setAttribute('aria-label', `近 7 天学习记录。${stats.recentDays.map(({ label, normal, review }) =>
+  chart.setAttribute('aria-label', `近 7 天词汇记录。${stats.recentDays.map(({ label, normal, review }) =>
     `${label} 新词 ${normal}，复习 ${review}`).join('。')}`);
   for (const item of stats.recentDays) {
     const col = document.createElement('div');
@@ -764,7 +767,7 @@ function renderWords() {
     chart.append(col);
   }
   element(view, '#words-checkin-btn').addEventListener('click', performCheckin);
-  renderCheckinHistory(element(view, '#checkin-history-row'), snapshot.checkins, openCheckin);
+  renderHistory(element(view, '#checkin-history-row'));
   element(view, '#active-book-name').textContent = `${deck.name} · 已学会 ${learnedCount} / ${deck.eligible.length} 个词`;
 
   const activePlan = plan;
@@ -803,12 +806,21 @@ function renderWords() {
     const filtered = sections.filter((section) =>
       unitFilter === 'pending' ? section.learned < section.total
       : unitFilter === 'done' ? section.learned === section.total : true);
-    const grid = element(view, '#unit-grid');
+    const pages = element(view, '#unit-pages');
     if (!filtered.length) {
-      grid.innerHTML = '<p class="empty-state">当前筛选下没有板块。</p>';
+      pages.innerHTML = '<p class="empty-state">当前筛选下没有板块。</p>';
       return;
     }
-    grid.replaceChildren(...filtered.map((section) => {
+    const perPage = 12;
+    const active = filtered.findIndex((section) => section.active);
+    showPage(pages, filtered, Math.floor(Math.max(0, active) / perPage), (rows) => {
+      const grid = document.createElement('div');
+      grid.className = 'unit-grid';
+      grid.append(...rows.map(unitCard));
+      return grid;
+    }, perPage);
+
+    function unitCard(section: typeof sections[number]) {
       const finished = section.learned === section.total;
       const card = document.createElement('article');
       card.className = `unit-card${section.active ? ' is-active' : ''}${finished ? ' is-done' : ''}`;
@@ -826,6 +838,7 @@ function renderWords() {
       rangeText.textContent = `第 ${section.start + 1}–${section.end} 词 · ${section.firstTerm} … ${section.lastTerm}`;
 
       const bar = document.createElement('progress');
+      bar.setAttribute('aria-label', `第 ${section.index + 1} 板块已学词数`);
       bar.max = section.total;
       bar.value = section.learned;
 
@@ -837,26 +850,25 @@ function renderWords() {
       btn.type = 'button';
       btn.className = section.active || !finished ? 'outline-button' : 'text-button';
       btn.textContent = section.active ? '继续本板块' : finished ? '重背本板块' : '开始本板块';
-      const quotaAvailable = activePlan.reviews > 0 && dailyAllowance(snapshot, 'normal', now) > 0 && (section.active ? !!pending : !!newLeft || !!pending);
-      btn.disabled = !quotaAvailable;
+      btn.disabled = !(section.active ? canLearn : canSwitch);
       btn.addEventListener('click', () => {
         if (!section.active && pending && pending.items.some((item) => item.stage !== 'mastered')) {
           const activeLabel = activeSection ? `第 ${activeSection.index + 1} 板块` : '当前批次';
           const count = pending.items.filter((item) => item.stage !== 'mastered').length;
           if (!window.confirm(`${activeLabel}还有 ${count} 个词正在记忆中，切换到第 ${section.index + 1} 板块将替换当前待学批次，继续吗？`)) return;
         }
-        snapshot.practiceKind = 'normal';
-        if (!beginLearning(snapshot, progress, deck, Date.now(), { range: { start: section.start, end: section.end }, restart: finished })) {
+        if (!beginLearning(snapshot, progress, deck, Date.now(), { range: { start: section.start, end: section.end }, restart: finished && !section.active })) {
           renderWords();
           return;
         }
+        snapshot.practiceKind = 'normal';
         persist();
         navigate('practice', true);
       });
       foot.append(countText, btn);
       card.append(head, rangeText, bar, foot);
       return card;
-    }));
+    }
   }
   renderUnitCards();
 }
@@ -906,17 +918,13 @@ function renderPlanSettings(first: boolean) {
       return;
     }
     submit.disabled = true;
-    savingPlan = true;
     const next = { ...snapshot, plan: nextPlan };
-    const saved = await persist(next);
-    savingPlan = false;
+    const saved = await replaceSnapshot(next);
     if (!saved) {
       error.textContent = '未能保存学习设置，请检查存储或连接后重试。';
       submit.disabled = false;
       return;
     }
-    snapshot = next;
-    if (account) accountWanted = accountSaved;
     if (form.isConnected) {
       navigate('words');
       window.scrollTo(0, 0);
@@ -944,6 +952,23 @@ function renderCompletion(title: string, detail: string, actions = '<a class="pr
     <h1 id="completion-title" tabindex="-1">${title}</h1><p>${detail}</p>
     <div class="answer-actions">${actions}</div>
   </div></div>`;
+  if (!view.querySelector('#recall-countdown')) {
+    const state = currentCheckinState();
+    if (state.eligible || state.existing) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'completion-checkin';
+      button.className = 'outline-button';
+      button.textContent = state.canRefresh ? '更新今日证明' : state.existing ? '查看今日证明' : '立即打卡';
+      button.onclick = performCheckin;
+      const status = document.createElement('p');
+      status.id = 'completion-checkin-status';
+      status.setAttribute('role', 'status');
+      const controls = element(view, '.answer-actions');
+      controls.append(button);
+      controls.after(status);
+    }
+  }
   element(view, '#completion-title').focus({ preventScroll: true });
 }
 
@@ -974,6 +999,7 @@ function renderPractice(focusAnswer = false) {
         `${next}<a class="outline-button" href="#words">返回背单词</a>`);
     }
     if (refillLearning(snapshot, progress, deck, now)) persist();
+    if (!batch.items.length) return renderCompletion('可以休息一下', '今日新词额度已分配，或复习安排较满。重背进度已保留。');
     const item = selectLearningWord(batch, now);
     if (!item) {
       const next = Math.min(...batch.items.filter((word) => word.stage !== 'mastered').map((word) => word.dueTime));
@@ -1031,12 +1057,31 @@ function renderPractice(focusAnswer = false) {
       [...terms.values(), ...deck.eligible], focusAnswer);
     const correct = results.filter(Boolean).length;
     renderCompletion('今日检测完成', `答对 ${correct} / ${results.length} 词 · 正确率 ${rate(correct, results.length)}`);
-    const missed = queue.filter((_, index) => results[index] === false).map((id) => terms.get(id)?.term);
+    const missed = queue.flatMap((id, index) => {
+      const word = terms.get(id);
+      return results[index] === false && word ? [word] : [];
+    });
     if (missed.length) {
-      const list = document.createElement('p');
-      list.className = 'quiz-missed';
-      list.textContent = `未答对 ${missed.join('、')}`;
-      element(view, '.answer-actions').before(list);
+      const review = document.createElement('section');
+      review.className = 'quiz-missed';
+      review.innerHTML = `<h2>本次错词 · ${missed.length} 词</h2><dl></dl>
+        <p>只练本次错词，不改变今日检测成绩和学习进度。</p>
+        <div class="gre-actions"><button type="button" class="outline-button" id="quiz-sprint">闪卡重练</button>
+          <button type="button" class="outline-button" id="quiz-spell">拼词重练</button>
+          <button type="button" class="text-button" id="quiz-export">导出错词</button></div>`;
+      const list = element(review, 'dl');
+      for (const word of missed) {
+        const term = document.createElement('dt');
+        term.lang = 'en';
+        term.textContent = word.term;
+        const meaning = document.createElement('dd');
+        meaning.textContent = word.lines.join(' / ');
+        list.append(term, meaning);
+      }
+      element(review, '#quiz-sprint').onclick = () => openSprint(view, [{ label: '本次错词', words: missed }]);
+      element(review, '#quiz-spell').onclick = () => openSpellingChallenge(view, missed);
+      element(review, '#quiz-export').onclick = () => downloadVocabularyCsv(`检测错词-${day.date}.csv`, missed);
+      element(view, '.answer-actions').before(review);
     }
     return;
   }
@@ -1098,7 +1143,8 @@ function renderWordPrompt(round: StudyRound, word: VocabularyWord, flow: WordFlo
       round.input = input.value;
       element(view, '#answer-error').textContent = '';
       input.removeAttribute('aria-invalid');
-      persist();
+      if (accountProgress) accountProgress.scheduleDraft(snapshot);
+      else persist();
     });
     input.addEventListener('compositionstart', () => { composing = true; });
     input.addEventListener('compositionend', () => {
@@ -1299,7 +1345,7 @@ function renderList(page: string) {
   });
   const selector = view.querySelector<HTMLSelectElement>('#deck-select');
   if (selector) {
-    selector.append(new Option('GRE 词库（内置）', BUILTIN_ID));
+    if (deckCache.has(BUILTIN_ID)) selector.append(new Option('GRE 词库（内置）', BUILTIN_ID));
     for (const [id, imported] of Object.entries(snapshot.imports)) selector.append(new Option(imported.name, id));
     selector.value = deck.id;
     selector.addEventListener('change', () => {
@@ -1486,10 +1532,8 @@ function moveToNext() {
 }
 
 function openImport() {
-  if (!initialized || savingPlan || dialog.open) return;
-  importForm.reset();
-  importError.textContent = '';
-  dialog.showModal();
+  if (!initialized || savingSnapshot || dialog.open) return;
+  showImport();
 }
 
 function fullScreenActive() {
@@ -1532,7 +1576,7 @@ const actions = {
   show: () => showFeedback(activePrompt(), { source: 'shown', automatic: false, manual: null, selected: null }),
   next: moveToNext,
   normal: () => {
-    if (!snapshot.plan) return navigate('words');
+    if (!snapshot.plan || deck === unavailableDeck) return navigate('words');
     snapshot.practiceKind = 'normal';
     startNextLearning(Date.now());
     persist();
@@ -1624,7 +1668,7 @@ document.addEventListener('click', (event) => {
   const options = view.querySelector<HTMLDetailsElement>('.practice-options[open]');
   if (!(event.target instanceof Element)) return;
   if (options && !options.contains(event.target)) options.open = false;
-  if (savingPlan && event.target.closest('a[href^="#"]')) {
+  if (savingSnapshot && event.target.closest('a[href^="#"]')) {
     event.preventDefault();
     return;
   }
@@ -1671,76 +1715,101 @@ window.addEventListener('storage', (event) => {
 });
 
 for (const id of ['import-button', 'mobile-import']) element(document, `#${id}`).addEventListener('click', openImport);
-element(document, '#close-import').addEventListener('click', () => {
-  if (!element<HTMLButtonElement>(importForm, '[type="submit"]').disabled) dialog.close();
-});
-dialog.addEventListener('cancel', (event) => {
-  if (element<HTMLButtonElement>(importForm, '[type="submit"]').disabled) event.preventDefault();
-});
-importForm.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const input = element<HTMLInputElement>(document, '#import-file');
-  const file = input.files?.[0];
-  const submit = element<HTMLButtonElement>(importForm, '[type="submit"]');
-  if (!file || submit.disabled) return;
-  submit.disabled = true;
-  importError.textContent = '';
-  try {
-    const bytes = await file.arrayBuffer();
-    const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+const showImport = setupVocabularyImport(dialog, {
+  template() {
+    downloadVocabularyCsv('LexiStep-示例词库.csv', readVocabulary('word,definition\nlucid,清晰的\nsustain,维持\nresolve,解决'));
+  },
+  exists: id => Object.hasOwn(snapshot.imports, id),
+  async read(name, csv) {
     const id = await vocabularyId(csv);
-    const name = snapshot.imports[id]?.name ?? (file.name.replace(/\.csv$/i, '').trim() || '导入词库');
-    const imported = makeDeck(id, name, csv);
-    if (!dialog.open || input.files?.[0] !== file) return;
-    const next: StudySnapshot = { ...snapshot, activeDeck: id, practiceKind: 'normal', imports: { ...snapshot.imports, [id]: { name, csv } } };
-    if (!await persist(next)) {
-      importError.textContent = '无法保存新词库，请检查浏览器存储是否可用。';
-      return;
+    return makeDeck(id, snapshot.imports[id]?.name ?? name, csv);
+  },
+  async save(imported, csv, practice) {
+    const { id, name } = imported;
+    const duplicate = Object.hasOwn(snapshot.imports, id);
+    if (practice || !duplicate) {
+      const next = { ...snapshot, imports: { ...snapshot.imports, [id]: { name, csv } } };
+      if (practice) {
+        next.activeDeck = id;
+        next.practiceKind = 'normal';
+      }
+      if (!await replaceSnapshot(next)) throw new Error('无法保存新词库，请检查存储空间或连接后重试。');
+      deckCache.set(id, imported);
     }
-    snapshot = next;
-    if (account) accountWanted = accountSaved;
-    deckCache.set(id, imported);
-    activateDeck(id);
-    dialog.close();
-    actions.normal();
-    announce(`已导入 ${imported.eligible.length} 个可练习词。`);
-  } catch (error) {
-    if (dialog.open && input.files?.[0] === file) {
-      importError.textContent = error instanceof TypeError ? '无法读取文件，请选择 UTF-8 编码的 CSV。' : errorMessage(error);
+    if (practice) {
+      activateDeck(id);
+      actions.normal();
+    } else {
+      navigate('my-words');
+      element(view, '#personal-status').textContent = `${duplicate ? '已存在' : '已添加'}「${name}」，当前词库保持不变。`;
     }
-  } finally {
-    submit.disabled = false;
-  }
+    announce(`${name} · ${imported.eligible.length} 个可练习词。`);
+  },
 });
 
-async function initialize() {
-  const session = accountRequest('auth/me').catch(() => null);
+async function syncGreInBackground(accountId: string) {
   try {
-    const response = await fetch('/gre-words1300.csv');
+    const [{ syncGreAccount }, { greStorage }] = await Promise.all([import('../gre/sync.ts'), import('../gre/storage.ts')]);
+    await syncGreAccount(accountId, greStorage(accountId));
+    if (activeRoute === 'my-banks') await renderPersonalLibrary('my-banks');
+    if (activeRoute === 'gre' && !document.querySelector('dialog[open]')) {
+      greMount?.abort();
+      updatePage();
+    }
+  } catch (error) {
+    const status = view.querySelector('#gre-sync-status, #personal-status');
+    if (status && activeRoute !== 'my-words') status.textContent = `GRE 同步未完成。${errorMessage(error)}`;
+  }
+}
+
+async function loadBuiltin() {
+  try {
+    const response = await fetch('/gre-words1300.csv', { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('词库文件无法读取');
     deckCache.set(BUILTIN_ID, makeDeck(BUILTIN_ID, 'GRE 词库', await response.text()));
+    return true;
   } catch {
-    view.innerHTML = '<div class="loading" role="alert"><p>无法载入 GRE 词库。请确认 client/public 中有词库文件，并通过本地服务打开 LexiStep。</p><button class="outline-button" type="button" id="retry-load">重试</button></div>';
-    element(view, '#retry-load').addEventListener('click', () => location.reload());
-    return;
+    return false;
   }
-  const initial = await session;
+}
+
+async function initialize() {
+  const [initial] = await Promise.all([accountRequest('auth/me').catch(() => null), loadBuiltin()]);
   account = initial?.user ?? null;
   updateStorageNotice();
   if (initial?.user) {
-    accountRevision = initial.revision;
-    accountSaved = initial.snapshot ? JSON.stringify(initial.snapshot) : null;
-    snapshot = parseSnapshot(accountSaved);
+    const accountId = initial.user.id;
+    const saved = initial.snapshot ? JSON.stringify(initial.snapshot) : null;
+    snapshot = parseSnapshot(saved);
+    const progressStore = createAccountProgress(initial.revision, saved, async (revision, serialized) => {
+      try {
+        const result = await accountRequest('progress', { method: 'PUT', body: {
+          accountId, revision, snapshot: JSON.parse(serialized),
+        } });
+        updateStorageNotice();
+        return result.revision;
+      } catch (error) {
+        const showReason = error instanceof AccountRequestError && [401, 409, 413].includes(error.status);
+        updateStorageNotice(showReason ? error.message : '账号进度暂未保存。请检查连接，继续操作时会重试。');
+        throw error;
+      }
+    });
+    accountProgress = progressStore;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) progressStore.flushDraft();
+    });
+    window.addEventListener('pagehide', progressStore.flushDraft);
     window.addEventListener('beforeunload', (event) => {
-      if (accountWanted === null || accountWanted === accountSaved) return;
+      progressStore.flushDraft();
+      if (!progressStore.dirty) return;
       event.preventDefault();
       event.returnValue = true;
     });
     window.addEventListener('online', () => {
-      void flushAccountProgress();
-      if (account) void syncGreAccount(account.id, greStorage(account.id)).catch(() => {});
+      void progressStore.flush();
+      void syncGreInBackground(accountId);
     });
-    void syncGreAccount(initial.user.id, greStorage(initial.user.id)).catch(() => {});
+    void syncGreInBackground(accountId);
   } else {
     try {
       lastSaved = localStorage.getItem(STORAGE_KEY);
@@ -1759,39 +1828,33 @@ async function initialize() {
   accountUi = setupAccountUi({
     initial,
     navigate,
+    importedVocabularyIds: () => Object.keys(snapshot.imports),
     async importVocabulary(name, csv) {
       const id = await vocabularyId(csv);
       const imported = makeDeck(id, name, csv);
       const next: StudySnapshot = { ...snapshot, activeDeck: id, practiceKind: 'normal', imports: { ...snapshot.imports, [id]: { name, csv } } };
-      if (!await persist(next)) throw new Error('无法保存词库，请重试。');
-      snapshot = next;
-      if (account) accountWanted = accountSaved;
+      if (!await replaceSnapshot(next)) throw new Error('无法保存词库，请重试。');
       deckCache.set(id, imported);
       activateDeck(id);
       justImportedWordDeck = name;
-      navigate('my-words');
-      updatePage();
     },
-    flushProgress: flushAccountProgress,
-    canMigrate: () => !hasStudy(snapshot) && !!guestStudy(),
-    canMigrateAsync: () => hasGuestGreData(),
+    flushProgress: async () => accountProgress?.flush() ?? true,
+    canMigrate: () => !!guestStudy(),
+    canMigrateAsync: async () => (await import('../gre/storage.ts')).hasGuestGreData(),
     async migrate() {
       let migrated = false;
-      const guest = !hasStudy(snapshot) && guestStudy();
-      if (guest) {
-        const next = { ...guest, plan: snapshot.plan ?? guest.plan,
-          daily: snapshot.plan && snapshot.plan.timeZone !== guest.plan?.timeZone ? snapshot.daily : guest.daily };
-        if (!await persistAccount(next)) return false;
-        snapshot = next;
-        accountWanted = accountSaved;
+      const guest = guestStudy();
+      if (guest && account) {
+        if (!await replaceSnapshot(guest)) return false;
         activateDeck(snapshot.activeDeck);
         migrated = true;
       }
       if (account) {
+        const { migrateGuestGreData } = await import('../gre/storage.ts');
         const greResult = await migrateGuestGreData(account.id);
         if (greResult.banks > 0 || greResult.drafts > 0) {
           migrated = true;
-          void syncGreAccount(account.id, greStorage(account.id)).catch(() => {});
+          void syncGreInBackground(account.id);
         }
       }
       if (migrated) updatePage();

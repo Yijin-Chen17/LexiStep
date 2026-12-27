@@ -1,12 +1,13 @@
 import { paceOptions } from './practice/report.ts';
-import { matchingQuestions, roundLimit, roundSizes } from './practice/queue.ts';
+import { matchingQuestions, questionSearchText, roundLimit, roundSizes } from './practice/queue.ts';
 import { QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
+import { PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 import { readBundle, writeBundle } from './bundle.ts';
 import { randomGreId } from './crypto.ts';
 import { formatDuration } from './format.ts';
 import { bankRoute, draftRoute, practiceRoute } from './routes.ts';
 import { sampleBank } from './sample.ts';
-import { greStorage, normalizeSession } from './storage.ts';
+import { bankStats, greStorage, normalizeSession } from './storage.ts';
 import { pushGreBank, pushGreDeleteBank, pushGreProgress, syncGreAccount } from './sync.ts';
 
 import type { GreBank } from '../../../shared/gre-bank.ts';
@@ -15,7 +16,7 @@ import { downloadBlob, element, showPage } from '../dom.ts';
 import type { DraftDocument, GreAttempt, GreCheckinInfo, GreMode, GreScreenContext } from './types.ts';
 import type { GreStorage } from './storage.ts';
 
-const modes = new Set<string>(['resume', 'all', 'verbal', 'quant', 'wrong', 'starred', ...Object.keys(QUESTION_TYPES)]);
+const modes = new Set<string>(['resume', 'review', 'all', 'verbal', 'quant', 'wrong', 'starred', ...Object.keys(QUESTION_TYPES)]);
 
 function isGreMode(mode: string): mode is GreMode {
   return modes.has(mode);
@@ -45,17 +46,10 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   const { store, navigate, signal, accountId } = context;
   const [banks, drafts] = await Promise.all([store.listBanks(), store.listDrafts()]);
   if (signal.aborted) return;
-  const stats = await Promise.all(banks.map(async (bank) => {
-    const [attempts, session] = await Promise.all([store.attempts(bank.bank_id), store.session(bank.bank_id)]);
-    const available = new Set(bank.questions.map((question) => question.id));
-    const practiced = attempts.filter((item) => available.has(item.questionId) && item.tries > 0);
-    const wrong = practiced.filter((item) => !item.lastCorrect);
-    const active = session && !session.completed && session.index < session.queue.length;
-    return { bank, practiced: practiced.length, wrong: wrong.length, active };
-  }));
+  const stats = await bankStats(store, banks);
   if (signal.aborted) return;
   const checkin = context.getCheckinInfo?.();
-  const goalOptions = checkin ? [...new Set([5, 10, 15, 20, 30, checkin.goal])].sort((a, b) => a - b) : [];
+  const goalOptions = [1, 3, 5, 10, 15, 20, 30];
   const showDemo = !banks.some((bank) => bank.bank_id === sampleBank.bank_id);
   const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">添加原创演示题库</button>`;
   view.innerHTML = `<section class="gre-page gre-hub">
@@ -66,9 +60,16 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
         <h2 id="gre-daily-label">今日刷题</h2>
         <p class="day-number" id="gre-daily-progress"><strong></strong> <span></span></p>
         <progress aria-labelledby="gre-daily-label gre-daily-progress"></progress>
+        <p class="gre-help" id="gre-goal-hint" role="status"></p>
+        <p class="gre-field-error" id="gre-checkin-status" role="alert"></p>
       </div>
       <div class="gre-daily-controls">
-        <label class="gre-goal-label">每日目标 <select id="gre-daily-goal">${goalOptions.map((n) => `<option value="${n}">${n} 题</option>`).join('')}</select></label>
+        <label class="gre-goal-label">每日目标 <select id="gre-daily-goal">${goalOptions.map((n) => `<option value="${n}">${n} 题</option>`).join('')}<option value="custom">自定义…</option></select></label>
+        <form id="gre-custom-form" class="gre-goal-label" hidden>
+          <label><input type="number" id="gre-custom-goal" aria-label="自定义每日题数" inputmode="numeric" min="1" max="${PLAN_LIMITS.greGoal}" step="1" required> 题</label>
+          <button type="submit" class="outline-button">保存</button>
+          <button type="button" class="text-button">取消</button>
+        </form>
         <button type="button" class="gre-checkin-btn" id="gre-hub-checkin"></button>
       </div>
       <div class="checkin-history-row" id="gre-checkin-history" hidden></div>
@@ -90,13 +91,22 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
     const count = element(view, '#gre-daily-progress strong');
     const target = element(view, '#gre-daily-progress span');
     const goal = element<HTMLSelectElement>(view, '#gre-daily-goal');
+    const custom = element<HTMLFormElement>(view, '#gre-custom-form');
+    const customGoal = element<HTMLInputElement>(custom, 'input');
     const bar = element<HTMLProgressElement>(view, '.gre-daily-card progress');
     const button = element<HTMLButtonElement>(view, '#gre-hub-checkin');
     const history = element(view, '#gre-checkin-history');
     function updateCheckin(info: GreCheckinInfo) {
       count.textContent = String(info.answered);
       target.textContent = `/ ${info.goal} 题`;
-      goal.value = String(info.goal);
+      custom.hidden = true;
+      goal.querySelector('[data-extra]')?.remove();
+      if (!goalOptions.includes(info.goal)) {
+        const extra = new Option(`${info.goal} 题`, String(info.goal));
+        extra.dataset.extra = '';
+        goal.add(extra, goal.options.length - 1);
+      }
+      goal.value = customGoal.value = String(info.goal);
       bar.max = info.goal;
       bar.value = Math.min(info.answered, info.goal);
       const ready = info.canRefresh || (info.eligible && !info.checkedIn);
@@ -106,17 +116,46 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       button.textContent = info.checkedIn && !info.canRefresh ? '查看今日证明'
         : info.canRefresh ? '更新今日证明' : info.eligible ? '立即打卡'
         : `再刷 ${Math.max(0, info.goal - info.answered)} 题可打卡`;
+      element(view, '#gre-goal-hint').textContent = info.answered >= info.goal ? '今日刷题目标已达成。'
+        : info.eligible ? '今日词汇计划已完成，可以打卡。' : '完成刷题目标或今日词汇计划即可打卡。';
     }
     updateCheckin(checkin);
     checkin.renderHistory(history);
     goal.addEventListener('change', () => {
+      if (goal.value === 'custom') {
+        custom.hidden = false;
+        customGoal.focus();
+        customGoal.select();
+        return;
+      }
       checkin.onSetGoal(Number(goal.value));
       updateCheckin(context.getCheckinInfo?.() ?? checkin);
     });
-    button.addEventListener('click', () => {
-      checkin.onCheckin();
+    custom.addEventListener('submit', (event) => {
+      event.preventDefault();
+      checkin.onSetGoal(customGoal.valueAsNumber);
       updateCheckin(context.getCheckinInfo?.() ?? checkin);
-      checkin.renderHistory(history);
+      goal.focus();
+    });
+    element(custom, '[type="button"]').addEventListener('click', () => {
+      updateCheckin(context.getCheckinInfo?.() ?? checkin);
+      goal.focus();
+    });
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const status = element(view, '#gre-checkin-status');
+      status.textContent = '';
+      try {
+        await checkin.onCheckin();
+        if (!signal.aborted && button.isConnected) {
+          const next = context.getCheckinInfo?.() ?? checkin;
+          updateCheckin(next);
+          next.renderHistory(history);
+        }
+      } catch (cause) {
+        button.disabled = false;
+        if (!signal.aborted) status.textContent = errorMessage(cause);
+      }
     });
   }
 
@@ -148,6 +187,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
         remove.disabled = false;
       }
     });
+    if (active) actions.append(link('继续练习', `gre/practice/${bank.bank_id}/resume`, 'primary-button'));
     actions.append(link('打开题库', `gre/bank/${bank.bank_id}`), remove);
     row.append(body, actions);
     banksList.append(row);
@@ -265,6 +305,7 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
   view.innerHTML = `<section class="gre-page gre-form-page">
     <header class="page-intro"><div><h1>${pdf ? '导入 PDF' : '导入 GRE 题包'}</h1><p class="page-subtitle">${pdf ? '可以直接打开包含试题、答案和解析的整本 PDF。' : '选择包含 bank.json 和题面图片的 ZIP。'}</p></div><a class="outline-button" href="#gre">返回题库</a></header>
     <form class="gre-import-form">
+      <p class="gre-help">${pdf ? '每份 PDF 最多 100 MB。原文件和草稿保存在当前浏览器。' : 'ZIP 题包最多 64 MiB。校验通过后可确认导入。'}${accountId ? '加入题库后会同步题目与题图到当前账号。' : ''}</p>
       ${pdf ? `<label>题库名称（可选）<input type="text" name="title" maxlength="200" placeholder="默认使用原 PDF 文件名"></label>
         <label>PDF 文件<input type="file" name="file" accept=".pdf,application/pdf" required></label>
         <label class="gre-auto-scan"><input type="checkbox" name="autoScan" checked>打开后识别整份 PDF 的题目和答案</label>
@@ -286,13 +327,18 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
   const status = element(view, '#gre-import-status');
   const summary = element(view, '#gre-import-summary');
   const submit = element<HTMLButtonElement>(form, '[type="submit"]');
-  let revision = 0;
-  form.addEventListener('change', () => { revision += 1; summary.replaceChildren(); status.textContent = ''; });
+  let selection = new AbortController();
+  form.addEventListener('change', () => {
+    selection.abort();
+    selection = new AbortController();
+    summary.replaceChildren();
+    status.textContent = '';
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
     submit.disabled = true;
-    const submittedRevision = revision;
+    const importSignal = AbortSignal.any([signal, selection.signal]);
     summary.replaceChildren();
     const fields = new FormData(form);
     const file = fields.get('file');
@@ -308,16 +354,15 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
           answerFile: answerInput instanceof File ? answerInput : null,
           title: String(fields.get('title') ?? ''),
           autoScan: fields.has('autoScan'),
-          signal,
+          signal: importSignal,
         });
-        if (revision !== submittedRevision) return;
-        if (!signal.aborted) navigate(`gre/draft/${created.id}`);
+        if (!importSignal.aborted) navigate(`gre/draft/${created.id}`);
         return;
       }
       const { bank, assets } = await readBundle(file);
       const existing = await store.bank(bank.bank_id);
       const duplicate = await sameBundle(store, bank, assets, existing);
-      if (signal.aborted || revision !== submittedRevision) return;
+      if (importSignal.aborted) return;
       if (duplicate) {
         status.textContent = `「${bank.title}」已导入，共 ${bank.questions.length} 题。`;
         summary.append(link('打开已有题库', `gre/bank/${bank.bank_id}`));
@@ -332,7 +377,9 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
       if (existing) {
         const note = document.createElement('p');
         note.className = 'gre-help';
-        note.textContent = '更新题包会替换此题库的题目和图片，既有作答记录会保留。';
+        note.textContent = JSON.stringify(existing.questions) !== JSON.stringify(bank.questions)
+          ? '更新题目会清除当前练习或上轮报告，保留各题的作答和收藏记录。'
+          : '更新题包会替换此题库的名称和图片，既有作答记录会保留。';
         summary.append(note);
       }
       const confirm = document.createElement('button');
@@ -353,7 +400,7 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
       });
       summary.append(confirm);
     } catch (error) {
-      if (!signal.aborted && revision === submittedRevision) { status.textContent = errorMessage(error); status.classList.add('gre-field-error'); }
+      if (!importSignal.aborted) { status.textContent = errorMessage(error); status.classList.add('gre-field-error'); }
     } finally { submit.disabled = false; }
   });
 }
@@ -367,10 +414,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   if (signal.aborted) return;
 
   let listFilter: QuestionFilter = 'all';
-  let listGroup = 'all';
-  let listSearch = '';
-  const searchIndex = bank.questions.map((question) =>
-    `${question.number} ${question.group} ${question.prompt.text ?? ''}`.normalize('NFKC').toLowerCase());
+  const searchIndex = bank.questions.map(questionSearchText);
 
   const attemptMap = new Map<string, GreAttempt>(attempts.map((item) => [item.questionId, item]));
   const session = rawSession ? normalizeSession(rawSession) : null;
@@ -421,8 +465,9 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
       <div class="gre-start-fields">
         <label>练习范围 <select name="mode"><option value="all">全部题目</option>
           <option value="verbal">Verbal</option><option value="quant">Quant</option>
+          <option value="wrong">错题</option><option value="starred">已收藏</option>
           ${Object.entries(QUESTION_TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
-        <label>章节筛选 <select name="group"><option value="all">全部章节</option>
+        <label>章节筛选 <select name="group"><option value="">全部章节</option>
           </select></label>
         <label>每轮题数 <select name="limit"><option value="">全部</option>
           ${roundSizes.map((size) => `<option value="${size}">最多 ${size} 题</option>`).join('')}</select></label>
@@ -447,8 +492,9 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
         <h2 id="gre-qlist-heading">题目列表</h2>
         <div class="gre-qlist-controls">
           <div class="gre-filter-pills" role="group" aria-label="题目状态筛选"></div>
-          <select id="gre-list-group" aria-label="按章节筛选"><option value="all">全部章节</option></select>
+          <select id="gre-list-group" aria-label="按章节筛选"><option value="">全部章节</option></select>
           <input type="search" id="gre-list-search" placeholder="搜索题号或题干…" aria-label="搜索题目">
+          <button class="outline-button" type="button" id="gre-practice-filtered" hidden></button>
         </div>
       </div>
       <div id="gre-question-table-wrap"></div>
@@ -485,6 +531,8 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     if (unfinished) {
       const answeredCount = Object.keys(unfinished.answers ?? {}).length;
       if (!window.confirm(`当前有未完成的练习（已答 ${answeredCount} / ${unfinished.queue.length} 题），重新开始将覆盖上次进度，继续吗？`)) return;
+    } else if (session?.completed && session.queue.some((id) => !session.answers?.[id])) {
+      if (!window.confirm('上轮报告还有未答题，开始新一轮后将无法补答。继续吗？')) return;
     }
     navigate(targetRoute);
   }
@@ -543,9 +591,9 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   function startOptions() {
     const data = new FormData(startForm);
     const mode = String(data.get('mode') ?? 'all');
-    const group = String(data.get('group') ?? 'all');
+    const group = String(data.get('group') ?? '');
     const query = new URLSearchParams();
-    if (group !== 'all') query.set('group', group);
+    if (group) query.set('group', group);
     if (data.has('shuffle')) query.set('shuffle', '1');
     if (data.has('untried')) query.set('untried', '1');
     if (data.get('pace')) query.set('pace', String(data.get('pace')));
@@ -555,6 +603,9 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   }
 
   function updateStartButton() {
+    const untried = element<HTMLInputElement>(startForm, '[name="untried"]');
+    untried.disabled = element<HTMLSelectElement>(startForm, '[name="mode"]').value === 'wrong';
+    if (untried.disabled) untried.checked = false;
     const { count } = startOptions();
     const button = element<HTMLButtonElement>(startForm, 'button[type="submit"]');
     button.disabled = !count;
@@ -589,6 +640,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   const wrap = element(view, '#gre-question-table-wrap');
   const filterPills = element(view, '.gre-filter-pills');
   const search = element<HTMLInputElement>(view, '#gre-list-search');
+  const filteredPractice = element<HTMLButtonElement>(view, '#gre-practice-filtered');
   const filters: [QuestionFilter, string][] = [
     ['all', '全部'], ['unpracticed', '未练'], ['wrong', '错题'], ['correct', '已对'], ['starred', '已收藏'],
   ];
@@ -613,28 +665,34 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     }
   }
 
+  function listOptions() {
+    const mode = listFilter === 'starred' || listFilter === 'wrong' ? listFilter : 'all';
+    const query = new URLSearchParams();
+    if (listGroupSelect.value) query.set('group', listGroupSelect.value);
+    if (search.value.trim()) query.set('q', search.value.trim());
+    if (listFilter === 'unpracticed') query.set('untried', '1');
+    if (listFilter === 'correct') query.set('correct', '1');
+    return { mode, query } as const;
+  }
+
+  function practiceList(start?: string) {
+    const { mode, query } = listOptions();
+    if (start) query.set('start', start);
+    confirmStart(`gre/practice/${bank.bank_id}/${mode}${query.size ? `?${query}` : ''}`);
+  }
+
   function renderQuestionList(page = 0) {
     for (const { key, button } of filterButtons) button.setAttribute('aria-pressed', String(listFilter === key));
-    const term = listSearch.trim().normalize('NFKC').toLowerCase();
-    const rows = bank.questions.filter((question, index) => {
-      if (listGroup !== 'all' && question.group !== listGroup) return false;
-      if (term && !searchIndex[index].includes(term)) return false;
-      const attempt = attemptMap.get(question.id);
-      const tried = (attempt?.tries ?? 0) > 0;
-      switch (listFilter) {
-        case 'unpracticed': return !tried;
-        case 'wrong': return tried && !attempt?.lastCorrect;
-        case 'correct': return tried && attempt?.lastCorrect;
-        case 'starred': return attempt?.starred;
-        default: return true;
-      }
-    });
+    const { mode, query } = listOptions();
+    const rows = matchingQuestions(bank.questions, attemptMap, mode, query, searchIndex);
+    filteredPractice.hidden = !rows.length || (!query.size && mode === 'all');
+    filteredPractice.textContent = `练习筛选结果（${rows.length} 题）`;
     if (rows.length) return showPage(wrap, rows, page, renderQuestionTable);
     wrap.innerHTML = '<p class="gre-help" role="status">当前筛选条件下没有题目。</p><button class="outline-button empty-link" type="button">清除筛选</button>';
     element(wrap, 'button').onclick = () => {
       listFilter = 'all';
-      listGroupSelect.value = listGroup = 'all';
-      search.value = listSearch = '';
+      listGroupSelect.value = '';
+      search.value = '';
       renderQuestionList();
       search.focus();
     };
@@ -674,6 +732,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
           void pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
           metrics = computeMetrics();
           updateMetrics();
+          updateStartButton();
           if (listFilter === 'starred') {
             renderQuestionList(page);
             filterButtons.find(({ key }) => key === 'starred')?.button.focus({ preventScroll: true });
@@ -689,28 +748,24 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
         }
       });
       starCell.append(starButton);
-      tr.insertCell().textContent = tried ? `${attempt?.tries} 次${attempt?.lastDurationMs ? ` · ${formatDuration(attempt.lastDurationMs)}` : ''}` : '—';
+      tr.insertCell().textContent = tried ? `${attempt?.tries} 次${attempt?.lastDurationMs !== undefined ? ` · ${formatDuration(attempt.lastDurationMs)}` : ''}` : '—';
       const actionCell = tr.insertCell();
+      if (tried) actionCell.append(link('回看', `gre/practice/${bank.bank_id}/review?question=${question.id}`, 'text-button'));
       const go = document.createElement('button');
       go.type = 'button';
       go.className = 'text-button';
       go.textContent = '从此题练';
-      go.addEventListener('click', () => {
-        const params = new URLSearchParams({ start: question.id });
-        if (listGroup !== 'all') params.set('group', listGroup);
-        confirmStart(`gre/practice/${bank.bank_id}/all?${params.toString()}`);
-      });
+      go.title = '从此题开始，按列表顺序练习剩余题目';
+      go.addEventListener('click', () => practiceList(question.id));
       actionCell.append(go);
     }
     return table;
   }
 
-  listGroupSelect.addEventListener('change', () => { listGroup = listGroupSelect.value; renderQuestionList(); });
+  listGroupSelect.addEventListener('change', () => renderQuestionList());
+  filteredPractice.addEventListener('click', () => practiceList());
   updateMetrics();
-  search.addEventListener('input', () => {
-    listSearch = search.value;
-    renderQuestionList();
-  });
+  search.addEventListener('input', () => renderQuestionList());
   renderQuestionList();
 }
 

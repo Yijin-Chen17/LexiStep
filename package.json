@@ -7,6 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "init:admin": "node scripts/init-admin.mjs",
     "prestart": "npm run build",
     "start": "node serve.js",
     "dev:api": "node serve.js --api-only",

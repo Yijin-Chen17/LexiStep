@@ -8,7 +8,7 @@ export interface GreCheckinInfo {
   checkedIn: boolean;
   canRefresh: boolean;
   onSetGoal: (goal: number) => void;
-  onCheckin: () => void;
+  onCheckin: () => Promise<void>;
   renderHistory: (row: HTMLElement) => void;
 }
 
@@ -95,7 +95,8 @@ export interface GreAttempt {
   lastSelection: string[];
   lastAt: string;
   starred?: boolean;
+  starredAt?: number;
   lastDurationMs?: number;
 }
 
-export type GreMode = 'resume' | 'all' | 'wrong' | 'starred' | Subject | QuestionType;
+export type GreMode = 'resume' | 'review' | 'all' | 'wrong' | 'starred' | Subject | QuestionType;

@@ -1,14 +1,14 @@
-import { practiceReport, reviewNeighbors } from '../client/src/gre/practice/report.ts';
-import { questionQueue } from '../client/src/gre/practice/queue.ts';
+import { attemptReview, nextUnanswered, practiceReport, reviewNeighbors } from '../client/src/gre/practice/report.ts';
+import { matchingQuestions, questionQueue, questionSearchText } from '../client/src/gre/practice/queue.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import { gradeQuestion, validateBank } from '../shared/gre-bank.ts';
 import { readBundle, writeBundle } from '../client/src/gre/bundle.ts';
-import { draftQuestionIssues, makeQuestion, publishDraft } from '../client/src/gre/editor/draft.ts';
+import { applyAnswerTable, draftQuestionIssues, makeQuestion, publishDraft } from '../client/src/gre/editor/draft.ts';
 import { parseAnswerTable, suggestQuestionBoxes } from '../client/src/gre/importer/extract.ts';
 import { sampleBank } from '../client/src/gre/sample.ts';
-import { mergeAttempts, normalizeSession } from '../client/src/gre/storage.ts';
+import { bankStats, mergeAttempts, normalizeSession } from '../client/src/gre/storage.ts';
 import { makeZip, readZip } from '../client/src/gre/zip.ts';
 import { createStaticHandler } from '../server/static.js';
 
@@ -86,6 +86,23 @@ test('reads answer tables by chapter and avoids ambiguous duplicates', () => {
     [['Set 1', '5'], ['A', 'C']], [['Set 2', '5'], ['B']], [['Set 1', '8'], ['C', 'A']],
   ]);
   assert.equal(issues.length, 3);
+});
+
+test('bulk answer pairing protects verified answers and clears sources for changed answers', () => {
+  const original = { document_id: 'key', page: 4 };
+  const replacement = { document_id: 'key', page: 8 };
+  const questions = ['1', '2', '3', '4', '4', '5'].map((number) => ({
+    number, group: 'Set 1', verified: number === '1', labels: ['A', 'B'], answers: ['A'], answerPage: original,
+  }));
+  const sources = new Map([[JSON.stringify(['Set 1', '3']), { labels: 'B', page: replacement }]]);
+  const result = applyAnswerTable({ questions }, '1:B\n2:B\n3:B\n4:B\n5:C', 'Set 1', sources);
+  assert.equal(result.applied, 2);
+  assert.equal(result.verified, 1);
+  assert.equal(result.issues.length, 2);
+  assert.deepEqual(questions.map((q) => q.answers[0]), ['A', 'B', 'B', 'A', 'A', 'A']);
+  assert.equal(questions[0].answerPage, original);
+  assert.equal(questions[1].answerPage, null);
+  assert.equal(questions[2].answerPage, replacement);
 });
 
 test('suggests question boxes in reading order with independent columns', () => {
@@ -196,6 +213,67 @@ test('short GRE sessions filter before limiting and keep starred unanswered ques
   assert.deepEqual(questionQueue(questions, attempts, 'wrong', new URLSearchParams()), ['0']);
   assert.deepEqual(questionQueue(questions, attempts, 'wrong', params), []);
   assert.equal(questionQueue(questions, attempts, 'all', new URLSearchParams('limit=-1')).length, 24);
+});
+
+test('bank summaries ignore removed questions and unanswered stars while preserving resume eligibility', async () => {
+  const store = {
+    attempts: async () => [
+      { questionId: 'reading-1', tries: 2, lastCorrect: true },
+      { questionId: 'quant-2', tries: 1, lastCorrect: false },
+      { questionId: 'verbal-3', tries: 0, starred: true },
+      { questionId: 'removed', tries: 5, lastCorrect: false },
+    ],
+    session: async (bankId) => ({ queue: ['reading-1'], index: 0, completed: bankId === 'completed' }),
+  };
+  const banks = [sampleBank, { ...sampleBank, bank_id: 'completed' }];
+  const stats = await bankStats(store, banks);
+  assert.deepEqual(stats, [
+    { bank: banks[0], practiced: 2, wrong: 1, active: true },
+    { bank: banks[1], practiced: 2, wrong: 1, active: false },
+  ]);
+});
+
+test('practice starts at the chosen row and retains list status, chapter and normalized search', () => {
+  const questions = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({
+    ...sampleBank.questions[0], id, group: id === 'e' ? 'other' : 'all', prompt: { text: id === 'd' ? 'other' : 'Exam' },
+  }));
+  const attempts = new Map(questions.map(({ id }) => [id, { tries: 1, lastCorrect: id === 'c' }]));
+  const params = new URLSearchParams({ q: ' ＥＸＡＭ ', group: 'all' });
+  const displayed = matchingQuestions(questions, attempts, 'wrong', params, questions.map(questionSearchText));
+  assert.deepEqual(displayed.map(({ id }) => id), ['a', 'b', 'f']);
+  params.set('start', 'b');
+  assert.deepEqual(questionQueue(questions, attempts, 'wrong', params), ['b', 'f']);
+  params.set('start', 'c');
+  assert.deepEqual(questionQueue(questions, attempts, 'wrong', params), []);
+  params.delete('start');
+  params.set('correct', '1');
+  assert.deepEqual(questionQueue(questions, attempts, 'all', params), ['c']);
+});
+
+test('single-question review shows the last submission without creating a new attempt for a star', () => {
+  const item = { questionId: 'a', tries: 2, lastCorrect: false, lastDurationMs: 6600, lastSelection: ['B'] };
+  const review = attemptReview(item);
+  assert.equal(review.completed, true);
+  assert.deepEqual(review.answers.a, { questionId: 'a', correct: false, durationMs: 6600, submitted: ['B'] });
+  review.selection.push('C');
+  assert.deepEqual(item.lastSelection, ['B']);
+  assert.equal(attemptReview({ ...item, tries: 0, starred: true }), null);
+  assert.equal(attemptReview(undefined), null);
+});
+
+test('catch-up skips completed questions, wraps to earlier gaps and stops after the last one', () => {
+  const session = normalizeSession({
+    queue: ['constructor', 'b', 'toString', 'd'], index: 0, selection: [], results: [],
+    answers: { b: { correct: true }, d: { correct: false } },
+  });
+  assert.equal(session.answers.constructor, undefined);
+  assert.equal(session.pendingTimes.toString, undefined);
+  assert.equal(nextUnanswered(session), 2);
+  session.index = 2;
+  assert.equal(nextUnanswered(session), 0);
+  session.answers.constructor = { correct: true };
+  assert.equal(nextUnanswered(session), -1);
+  assert.equal(nextUnanswered({ queue: ['only'], index: 0 }), -1);
 });
 
 test('round reports keep skipped, incorrect, over-target and historical questions separate', () => {

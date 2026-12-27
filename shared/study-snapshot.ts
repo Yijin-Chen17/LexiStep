@@ -30,11 +30,14 @@ export interface DailyStudy {
 
 export type StudyHistory = Record<string, { normal: number; review: number }>;
 
-export interface GreDailyStats {
-  date: string;
+export interface GreCounts {
   answered: number;
   correct: number;
   durationMs: number;
+}
+
+export interface GreDailyStats extends GreCounts {
+  date: string;
   banks: string[];
 }
 
@@ -66,11 +69,13 @@ export interface StudySnapshot {
   history?: StudyHistory;
   greGoal?: number;
   greDaily?: GreDailyStats | null;
+  greHistory?: Record<string, GreCounts>;
   checkins?: Record<string, DailyCheckin>;
   quiz?: unknown;
 }
 
 export const BUILTIN_ID = 'gre';
+export const HISTORY_LIMIT = 366;
 export const STORAGE_KEY = 'lexistep.study.v1';
 export const PLAN_DEFAULTS = { newWords: 20, reviews: 30, mode: 'text', repetitions: 2, unitSize: 50, greGoal: 10 } as const;
 export const PLAN_LIMITS = { newWords: 200, reviews: 500, repetitions: 8, minUnitSize: 5, unitSize: 500, greGoal: 200 };
@@ -103,6 +108,16 @@ function isStudyDate(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function isGreCounts(value: unknown): value is GreCounts {
+  return isRecord(value) && isSafeInteger(value.answered) && value.answered >= 0 &&
+    isSafeInteger(value.correct) && value.correct >= 0 && value.correct <= value.answered &&
+    isSafeInteger(value.durationMs) && value.durationMs >= 0;
+}
+
+export function greCounts({ answered, correct, durationMs }: GreCounts): GreCounts {
+  return { answered, correct, durationMs };
+}
+
 export function parseSnapshot(raw: string | null): StudySnapshot {
   if (raw === null) return createSnapshot();
   const snapshot: unknown = JSON.parse(raw);
@@ -121,7 +136,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     }));
   const plan = validatePlan(snapshot.plan);
   const day = snapshot.daily;
-  const daily = plan && isRecord(day) && typeof day.date === 'string' && day.date.length <= 24 &&
+  const daily = plan && isRecord(day) && isStudyDate(day.date) &&
     isSafeInteger(day.normal) && day.normal >= 0 && isSafeInteger(day.review) && day.review >= 0
     ? { date: day.date, normal: day.normal, review: day.review } : null;
   const historyEntries = isRecord(snapshot.history)
@@ -132,24 +147,25 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
         isSafeInteger(entry[1].review) && entry[1].review >= 0 &&
         (entry[1].normal > 0 || entry[1].review > 0))
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-366)
+      .slice(-HISTORY_LIMIT)
     : [];
   const history = historyEntries.length ? Object.fromEntries(historyEntries) : undefined;
   const greGoal = isInteger(snapshot.greGoal) && snapshot.greGoal >= 1 && snapshot.greGoal <= PLAN_LIMITS.greGoal
     ? snapshot.greGoal : undefined;
   const gd = snapshot.greDaily;
-  const greDaily = isRecord(gd) && isStudyDate(gd.date) &&
-    isSafeInteger(gd.answered) && gd.answered >= 0 &&
-    isSafeInteger(gd.correct) && gd.correct >= 0 && gd.correct <= gd.answered &&
-    isSafeInteger(gd.durationMs) && gd.durationMs >= 0 &&
-    Array.isArray(gd.banks)
+  const greDaily = isRecord(gd) && isStudyDate(gd.date) && isGreCounts(gd) && Array.isArray(gd.banks)
     ? {
       date: gd.date,
-      answered: gd.answered,
-      correct: gd.correct,
-      durationMs: gd.durationMs,
+      ...greCounts(gd),
       banks: gd.banks.filter((b): b is string => typeof b === 'string' && b.length <= 200).slice(0, 20),
     } : undefined;
+  const greHistory = isRecord(snapshot.greHistory)
+    ? Object.entries(snapshot.greHistory)
+      .filter((entry): entry is [string, GreCounts] =>
+        isStudyDate(entry[0]) && isGreCounts(entry[1]) && entry[1].answered > 0)
+      .sort(([a], [b]) => a.localeCompare(b)).slice(-HISTORY_LIMIT)
+      .map(([date, value]) => [date, greCounts(value)] as const)
+    : [];
   const checkinEntries = isRecord(snapshot.checkins)
     ? Object.entries(snapshot.checkins)
       .filter((entry): entry is [string, DailyCheckin] => {
@@ -166,9 +182,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
           isSafeInteger(item.vocab.quizTotal) && item.vocab.quizTotal >= 0 &&
           isSafeInteger(item.vocab.quizCorrect) && item.vocab.quizCorrect >= 0 && item.vocab.quizCorrect <= item.vocab.quizTotal &&
           Array.isArray(item.vocab.sampleTerms) &&
-          isSafeInteger(item.gre.answered) && item.gre.answered >= 0 &&
-          isSafeInteger(item.gre.correct) && item.gre.correct >= 0 && item.gre.correct <= item.gre.answered &&
-          isSafeInteger(item.gre.durationMs) && item.gre.durationMs >= 0 &&
+          isGreCounts(item.gre) &&
           Array.isArray(item.gre.banks);
       })
       .map(([date, item]): [string, DailyCheckin] => [date, {
@@ -192,7 +206,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
         },
       }])
       .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-366)
+      .slice(-HISTORY_LIMIT)
     : [];
   const checkins = checkinEntries.length ? Object.fromEntries(checkinEntries) : undefined;
   return {
@@ -207,6 +221,7 @@ export function parseSnapshot(raw: string | null): StudySnapshot {
     ...(history ? { history } : {}),
     ...(greGoal !== undefined ? { greGoal } : {}),
     ...(greDaily !== undefined ? { greDaily } : {}),
+    ...(greHistory.length ? { greHistory: Object.fromEntries(greHistory) } : {}),
     ...(checkins ? { checkins } : {}),
     ...(isRecord(snapshot.quiz) ? { quiz: snapshot.quiz } : {}),
   };

@@ -27,6 +27,8 @@ export interface LearningBatch {
   mode: AnswerMode;
   prompt: StudyRound | null;
   range?: LearningRange;
+  // First word not yet queued during an explicit restart, even between study days.
+  repeatFrom?: number;
 }
 
 export function startLearning(ids: string[], target: number, mode: AnswerMode, range?: LearningRange): LearningBatch {

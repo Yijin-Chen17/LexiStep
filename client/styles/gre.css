@@ -18,6 +18,9 @@
 .gre-daily-controls { display: grid; justify-items: end; gap: 8px; }
 .gre-goal-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .82rem; }
 .gre-goal-label select { min-height: 36px; padding-inline: 8px; font-size: .82rem; }
+#gre-goal-hint { margin-bottom: 0; }
+#gre-custom-goal { width: 74px; min-height: 36px; padding: 5px 8px; }
+#gre-custom-form button { min-height: 36px; padding: 4px 10px; }
 .gre-checkin-btn { min-height: 40px; padding: 0 14px; font-size: .84rem; }
 .gre-actions, .gre-pager, .gre-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px 12px; }
 .gre-actions .primary-button { min-height: 42px; }
@@ -58,6 +61,8 @@
 .gre-question-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .gre-question-table th, .gre-question-table td { padding: 10px 8px; border-bottom: 1px solid var(--quiet-line); text-align: left; }
 .gre-question-table th { color: var(--quiet); background: var(--field); font-size: .8rem; font-weight: 600; }
+.gre-question-table td:last-child { white-space: nowrap; }
+.gre-question-table td:last-child a { margin-right: 8px; }
 .gre-status-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--field); color: var(--muted); font-size: .78rem; }
 .gre-status-badge.is-right { background: var(--right-wash); color: var(--right); }
 .gre-status-badge.is-wrong { background: var(--wrong-wash); color: var(--wrong); }
@@ -174,7 +179,9 @@
 .gre-sheet-cell.is-current { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
 .gre-sheet-cell.is-correct { background: var(--right-wash); border-color: var(--right-line); color: var(--right); }
 .gre-sheet-cell.is-wrong { background: var(--wrong-wash); border-color: var(--wrong-line); color: var(--wrong); }
-.gre-sheet-actions { justify-content: space-between; }
+.gre-sheet-actions { justify-content: space-between; flex-wrap: wrap; }
+.gre-sheet-grid { max-height: 48dvh; overflow: auto; padding: 4px; }
+.gre-sheet-cell:disabled { opacity: .55; cursor: default; }
 .gre-answer-bar { flex: none; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 11px 11px; }
 .gre-answer-bar .gre-field-error { margin: 0 0 10px; }
 .gre-answer-bar .gre-actions { justify-content: space-between; }

@@ -5,7 +5,7 @@ import { pushGreBank } from '../sync.ts';
 import { parseAnswerTable, splitAnswerKey, suggestQuestionBoxes, textRows } from '../importer/extract.ts';
 import { scanMixedPdf } from '../importer/mixed.ts';
 import { cropPage, openPdf, pageText, paintCrop, paintPage } from '../importer/pdf.ts';
-import { draftQuestionIssues, makeQuestion, mergeMixedPdfDraft, publishDraft } from './draft.ts';
+import { applyAnswerTable, draftQuestionIssues, makeQuestion, mergeMixedPdfDraft, publishDraft, type AnswerSources } from './draft.ts';
 
 import type { PDFPageProxy } from 'pdfjs-dist';
 import type { Box, SourceLocation, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
@@ -27,7 +27,6 @@ type Drawing = {
   pointerId: number;
 } & ({ region?: undefined } | (VisibleRegion & { original: Box }));
 
-type AnswerSources = Map<string, { labels: string; page: SourceLocation } | null>;
 type EditorField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 function isDraftQuestionType(value: string): value is DraftQuestionType {
@@ -730,23 +729,10 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
   $('#gre-read-answer-range').addEventListener('click', () => void perform((operationSignal) =>
     readAnswerPages(rangeStart.valueAsNumber, rangeEnd.valueAsNumber, operationSignal), answerStatus));
   $('#gre-apply-answers').addEventListener('click', () => {
-    const { answers, issues } = parseAnswerTable(answerTable.value, group());
-    let applied = 0;
-    for (const [key, options] of answers) {
-      const [chapter, number] = splitAnswerKey(key);
-      const candidates = draft.questions.filter((item) => item.group === chapter && item.number === number);
-      if (candidates.length !== 1) { issues.push(`${chapter} 第 ${number} 题无法唯一配对。`); continue; }
-      const [item] = candidates;
-      if (options.some((option) => !item.labels.includes(option))) { issues.push(`${chapter} 第 ${number} 题有不存在的选项。`); continue; }
-      item.answers = options;
-      const origin = candidateEvidence.get(key);
-      if (origin && origin.labels === options.join(',')) item.answerPage = origin.page;
-      changed(item);
-      applied += 1;
-    }
-    save();
-    renderItem();
-    show(`配对 ${applied} 题。${issues.length ? issues.slice(0, 6).join(' ') + (issues.length > 6 ? ` 等 ${issues.length} 项。` : '') : '逐题标记答案依据并核对后发布。'}`, issues.length > 0, answerStatus);
+    const { applied, verified, issues } = applyAnswerTable(draft, answerTable.value, group(), candidateEvidence);
+    if (applied) { save(); renderItem(); }
+    const kept = verified ? `保留 ${verified} 道已核对题的答案。` : '';
+    show(`配对 ${applied} 题。${kept}${issues.length ? issues.slice(0, 6).join(' ') + (issues.length > 6 ? ` 等 ${issues.length} 项。` : '') : '逐题标记答案依据并核对后发布。'}`, issues.length > 0, answerStatus);
   });
   const publishActions: [string, 'export' | 'private' | 'shared'][] = [['#gre-export', 'export'], ['#gre-publish', 'private']];
   if (isShared) publishActions.push(['#gre-publish-shared', 'shared']);

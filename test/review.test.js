@@ -155,6 +155,22 @@ test('bounded review selection matches full ranking with ties, overdue words and
   for (const limit of [0, 1, 5, 20]) assert.deepEqual(dueReviews(progress, today, limit), expected.slice(0, limit));
 });
 
+test('invalid records in inactive decks neither enter review nor occupy new-word capacity', () => {
+  const { snapshot } = setup(1);
+  const due = { id: 'other-0', lastDay: today - 2, dueDay: today, stability: 2 };
+  const saved = snapshot.decks[imported] = { memory: [
+    due, { ...due, id: 'other-1', lastDay: today },
+    { ...due, id: 'other-2', dueDay: today + 1, stability: 0.1 },
+    { ...due, id: 'other-3', stability: 500 }, { dueDay: today + 2 }, null,
+  ] };
+  assert.deepEqual(dueReviews(saved, today), [due]);
+  assert.deepEqual(restoreProgress(saved, otherDeck).memory, [due]);
+  const load = reviewLoad(snapshot.decks, today);
+  assert.equal(load.due, 1);
+  assert.equal(load.future.size, 0);
+  assert.equal(newWordAllowance(snapshot, now), 3);
+});
+
 test('daily progress follows changes to the plan time zone in the same session', () => {
   const { snapshot } = setup(30);
   const time = Date.parse('2026-12-02T18:00:00Z');

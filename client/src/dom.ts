@@ -13,10 +13,8 @@ export function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
-const pageSize = 20;
-
 export function showPage<T>(host: HTMLElement, items: readonly T[], page: number,
-  render: (rows: readonly T[], page: number) => HTMLElement) {
+  render: (rows: readonly T[], page: number) => HTMLElement, pageSize = 20) {
   const pages = Math.ceil(items.length / pageSize);
   const current = Math.max(0, Math.min(page, pages - 1));
   const start = current * pageSize;
@@ -31,7 +29,7 @@ export function showPage<T>(host: HTMLElement, items: readonly T[], page: number
   }
 
   function navigateTo(next: number) {
-    showPage(host, items, next, render);
+    showPage(host, items, next, render, pageSize);
     host.tabIndex = -1;
     host.focus({ preventScroll: true });
     host.scrollIntoView({ block: 'start' });

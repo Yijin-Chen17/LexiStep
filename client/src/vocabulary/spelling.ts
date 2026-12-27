@@ -1,22 +1,30 @@
 import { element } from '../dom.ts';
-import { randomItems } from '../shuffle.ts';
+import { practiceGroups, showPracticeMisses } from './practice-groups.ts';
+import { normalizeTerm as normalizeSpelling } from './vocabulary.ts';
 import type { VocabularyWord } from './vocabulary.ts';
 
-export function normalizeSpelling(text: string) {
-  return text.normalize('NFKC').trim().toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
-}
+const GROUP_SIZE = 5;
+
+export { normalizeSpelling };
 
 export function spellingRound(words: readonly VocabularyWord[], random = Math.random) {
-  const round: VocabularyWord[] = [];
-  for (const word of randomItems(words, random)) {
-    if (word.senses.length) round.push(word);
-    if (round.length === 5) break;
-  }
-  return round;
+  return practiceGroups(words, GROUP_SIZE, random).nextGroup();
+}
+
+export function spellingFeedback(answer: string, term: string) {
+  const actual = [...normalizeSpelling(answer)];
+  const expected = [...normalizeSpelling(term)];
+  let i = 0;
+  while (i < actual.length && actual[i] === expected[i]) i += 1;
+  if (i === actual.length && i === expected.length) return '';
+  if (i === actual.length) return `末尾少写了 ${expected.length - i} 个字符`;
+  if (i === expected.length) return `末尾多写了 ${actual.length - i} 个字符`;
+  return `第 ${i + 1} 位应为${expected[i] === ' ' ? '空格' : `「${expected[i]}」`}`;
 }
 
 export function openSpellingChallenge(host: HTMLElement, words: readonly VocabularyWord[]) {
-  let round = spellingRound(words);
+  let session = practiceGroups(words, GROUP_SIZE);
+  let round = session.nextGroup();
   if (!round.length) return;
 
   const dialog = document.createElement('dialog');
@@ -36,15 +44,16 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
   let best = 0;
 
   function finish() {
-    body.innerHTML = `<h3 tabindex="-1">本轮完成</h3><p>拼对 ${round.length - missed.length} / ${round.length} 个词 · 最长连对 ${best} 个</p>
+    const { remaining, total } = session;
+    const retry = remaining ? missed : [...session.missed];
+    body.innerHTML = `<h3 tabindex="-1">${remaining ? '本组完成' : '本轮完成'}</h3>
+      <p>本组拼对 ${round.length - missed.length} / ${round.length} 词 · 最长连对 ${best} 个</p>
+      <p>本次已练 ${total - remaining} / ${total} 词 · 待重练 ${session.missed.size} 词</p>
       <ul class="spelling-missed"></ul><div class="gre-actions">
-      ${missed.length ? '<button class="primary-button" id="retry-spelling">重练失误词</button>' : ''}
-      <button class="outline-button" id="again-spelling">再抽一组</button></div>`;
-    for (const word of missed) {
-      const item = document.createElement('li');
-      item.textContent = `${word.term} · ${word.senses[0].meaning}`;
-      element(body, 'ul').append(item);
-    }
+      ${retry.length ? `<button class="primary-button" id="retry-spelling">重练${remaining ? '本组' : '本次'}失误词（${retry.length}）</button>` : ''}
+      <button class="outline-button" id="again-spelling">${remaining ? `下一组（剩 ${remaining} 词）` : '再练一轮'}</button>
+      <button class="outline-button" id="finish-spelling">完成</button></div>`;
+    showPracticeMisses(element(body, 'ul'), retry, GROUP_SIZE);
     function restart(next: VocabularyWord[]) {
       round = next;
       index = 0;
@@ -53,14 +62,22 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
       missed = [];
       prompt();
     }
-    body.querySelector('#retry-spelling')?.addEventListener('click', () => restart(spellingRound(missed)));
-    element(body, '#again-spelling').onclick = () => restart(spellingRound(words));
+    body.querySelector('#retry-spelling')?.addEventListener('click', () => {
+      if (remaining) return restart(spellingRound(retry));
+      session = practiceGroups(retry, GROUP_SIZE);
+      restart(session.nextGroup());
+    });
+    element(body, '#again-spelling').onclick = () => {
+      if (!remaining) session = practiceGroups(words, GROUP_SIZE);
+      restart(session.nextGroup());
+    };
+    element(body, '#finish-spelling').onclick = () => dialog.close();
     element(body, 'h3').focus();
   }
 
   function prompt() {
     const word = round[index];
-    body.innerHTML = `<p class="spelling-meta">第 ${index + 1} / ${round.length} 词 · 当前连对 ${streak} 个</p>
+    body.innerHTML = `<p class="spelling-meta">第 ${session.groupNumber} 组 · 第 ${index + 1} / ${round.length} 词 · 当前连对 <span>${streak}</span> 个</p>
       <progress aria-label="拼词进度" max="${round.length}" value="${index}"></progress>
       <p class="spelling-clue"></p>
       <form><label class="field-label" for="spelling-answer">根据释义拼写英文</label>
@@ -83,18 +100,21 @@ export function openSpellingChallenge(host: HTMLElement, words: readonly Vocabul
     };
     function grade(answer: string) {
       if (form.hidden) return;
-      const correct = normalizeSpelling(answer) === normalizeSpelling(word.term);
+      const feedback = spellingFeedback(answer, word.term);
+      const correct = !feedback;
+      session.record(word, correct);
       form.hidden = true;
       element<HTMLProgressElement>(body, 'progress').value = index + 1;
       if (!correct) missed.push(word);
       streak = correct ? streak + 1 : 0;
+      element(body, '.spelling-meta span').textContent = String(streak);
       best = Math.max(best, streak);
       const result = element(body, '.spelling-result');
       result.hidden = false;
       if (!correct && answer) {
         const attempt = element(result, '.spelling-attempt');
         attempt.hidden = false;
-        attempt.textContent = `你的拼写 · ${answer}`;
+        attempt.textContent = `你的拼写 · ${answer}（${feedback}）`;
       }
       const status = element(result, '[role="status"]');
       status.className = correct ? 'is-right' : 'is-wrong';

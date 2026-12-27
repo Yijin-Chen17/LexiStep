@@ -8,10 +8,12 @@ import { scanMixedPdf } from '../client/src/gre/importer/mixed.ts';
 const supplied = process.argv[2];
 const file = supplied ?? new URL('../output/pdf/gre-mixed-sample.pdf', import.meta.url);
 const packageRoot = new URL('./', import.meta.resolve('pdfjs-dist/package.json'));
+// PDF.js checks for a trailing "/" even when its Node loader reads a Windows path.
+const resourceDirectory = (name) => fileURLToPath(new URL(name, packageRoot)).replaceAll('\\', '/');
 const task = getDocument({
   data: new Uint8Array(await readFile(file)),
-  cMapUrl: fileURLToPath(new URL('cmaps/', packageRoot)), cMapPacked: true,
-  standardFontDataUrl: fileURLToPath(new URL('standard_fonts/', packageRoot)),
+  cMapUrl: resourceDirectory('cmaps/'), cMapPacked: true,
+  standardFontDataUrl: resourceDirectory('standard_fonts/'),
   isEvalSupported: false,
 });
 try {
