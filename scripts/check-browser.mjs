@@ -355,6 +355,7 @@ async function exercise() {
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await run('window.paper = ' + JSON.stringify(mockBank.questions.map(q => [q.prompt.text, q.answer])) + '; void 0');
   await test('Full mock, mobile viewport, 54 objective questions and essay', async () => {
+    check(!get('#open-nav').getClientRects().length, 'navigation overlaps the exam');
     check(get('#gre-words').textContent.includes('5 词'), 'lost essay on reload');
     await click('#gre-issue-next');
     await click('#gre-finish-session');
@@ -536,9 +537,91 @@ async function exercise() {
   });
 }
 
+async function checkNavigation() {
+  const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile: width <= 640,
+  });
+  await resize(1366, 840);
+  await test('Desktop nested navigation, active parent and library positioning', async () => {
+    await openPage('words', '#plan-form');
+    await click('#plan-form [type=submit]');
+    await wait('[data-action=study-new]');
+    const panel = get('#module-nav');
+    const position = selector => get(selector).getBoundingClientRect();
+    await wait('#module-nav', el => el.clientHeight === el.firstElementChild.scrollHeight && !el.inert);
+    check(position('#module-nav').top >= position('[data-page=words]').bottom &&
+      position('#module-nav').bottom <= position('[data-page=gre]').top, 'word links detached from parent');
+    await click('[data-page=vocabulary]');
+    await wait('#search');
+    check(get('[data-page=vocabulary][aria-current=page]') && get('#page-section').textContent === '背单词', 'lost current page');
+    const top = position('#my-library-nav').top;
+    await click('#my-library-nav button');
+    await wait('#my-library-links', el => el.clientHeight > 60);
+    check(Math.abs(position('#my-library-nav').top - top) < 1, 'clicked header jumped');
+    await click('[data-page=my-words]');
+    await wait('#personal-list');
+    check(panel.inert && !get('#my-library-links').inert, 'unrelated group was not closed');
+    await click('[data-page=home]');
+    await wait('#home-calendar');
+    check(!get('.nav-toggle[aria-expanded=true]'), 'old page group leaked into home');
+  });
+
+  await resize(375, 812);
+  await until(() => run('!!get("#nav-drawer .sidebar")'), 'mobile layout');
+  await test('Mobile drawer, modal focus and active link', async () => {
+    const opener = get('#open-nav');
+    check(opener.offsetWidth && get('#view').getBoundingClientRect().top <= 68, 'navigation pushes down the page');
+    opener.focus();
+    await click('#open-nav');
+    await wait('#nav-drawer:modal');
+    check(get('#nav-drawer').contains(document.activeElement), 'focus outside drawer');
+  });
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
+  await test('Escape restores focus, selecting a subpage closes the drawer', async () => {
+    await wait('#open-nav[aria-expanded=false]');
+    check(document.activeElement === get('#open-nav'), 'focus not restored');
+    await click('#open-nav');
+    await click('[aria-controls=module-nav]');
+    await wait('#module-nav', el => el.clientHeight > 180);
+    await click('[data-page=settings]');
+    await wait('#plan-form');
+    check(!get('#nav-drawer').open && get('[data-page=settings][aria-current=page]'), 'drawer stayed open');
+    await click('#open-nav');
+  });
+  await resize(1024, 640);
+  await test('Switching to desktop dismisses an open drawer', async () => {
+    await wait('.app > .sidebar');
+    check(!get('#nav-drawer').open && document.querySelectorAll('.sidebar').length === 1, 'lost or duplicated sidebar');
+    check(get('.sidebar-footer').getBoundingClientRect().bottom <= innerHeight, 'account button clipped');
+  });
+
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await resize(320, 680);
+  await test('Reduced motion and narrow-screen routes', async () => {
+    await wait('#nav-drawer .sidebar');
+    await click('#open-nav');
+    await click('#public-library-nav button');
+    check(!get('#public-library-links').getAnimations().length, 'submenu ignores reduced motion');
+    await click('[data-page=public-words]');
+    await wait('.account-filters');
+    check(!get('#view').getAnimations().length, 'page ignores reduced motion');
+    for (const [route, selector] of [
+      ['home', '#home-calendar'], ['words', '.day-grid'], ['vocabulary', '#search'], ['review', '#list-summary'],
+      ['my-banks', '#personal-list'], ['gre', '#gre-sync'], ['gre/pdf', '.gre-import-form'],
+      ['speaking', '#sp-size'], ['account-settings', '.settings-split'],
+    ]) {
+      await openPage(route, selector);
+      check(document.documentElement.scrollWidth <= innerWidth, 'overflow on ' + route);
+    }
+  });
+}
+
 try {
   await connect();
   await exercise();
+  await checkNavigation();
 } catch (error) {
   if (send) console.error(await run('document.body.innerText.slice(-700)').catch(() => ''), errors);
   throw error;

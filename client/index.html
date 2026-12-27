@@ -18,10 +18,13 @@
   <link rel="stylesheet" href="./styles/theme.css">
   <link rel="stylesheet" href="./styles/activity.css">
   <link rel="stylesheet" href="./styles/account.css">
+  <link rel="stylesheet" href="./styles/navigation.css">
   <script type="module" src="./src/app/main.ts"></script>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h12"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M4 11a8 8 0 0 0 16 0M12 19v3m-4 0h8"/></symbol>
     <symbol id="i-practice" viewBox="0 0 24 24">
       <path d="M17.5 18v2q0 1.5-1.5 1.5H5Q3.5 21.5 3.5 20V4Q3.5 2.5 5 2.5h11q1.5 0 1.5 1.5v4" fill="var(--icon-paper)"/>
@@ -74,47 +77,77 @@
   </svg>
   <div class="app">
     <aside class="sidebar" aria-label="学习空间">
-      <a href="#home" class="brand" aria-label="LexiStep 首页">
-        <img class="brand-mark" src="./styles/lexistep.svg" alt="" width="40" height="40">
-        <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的英语学习空间</small></span>
-      </a>
-      <nav class="nav" aria-label="主导航">
-        <div class="nav-main">
-          <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
-          <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
-          <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
-          <a class="nav-link" data-page="speaking" href="#speaking"><svg aria-hidden="true"><use href="#i-mic"/></svg>雅思口语</a>
-        </div>
-        <div id="module-nav" class="module-nav" hidden>
-          <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-cards"/></svg>学习</a>
-          <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-quiz"/></svg>今日检测</a>
-          <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-shelf"/></svg>词库</a>
-          <a class="nav-link" data-page="review" href="#review"><svg aria-hidden="true"><use href="#i-review"/></svg>错题本<span id="nav-review-count" class="nav-count" hidden></span></a>
-          <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
-        </div>
-        <div class="nav-libraries">
-          <details class="library-nav" id="my-library-nav"><summary><svg aria-hidden="true"><use href="#i-folder"/></svg>我的资料库</summary><div class="library-subnav"><a class="nav-link" data-page="my-words" href="#my-words">单词本</a><a class="nav-link" data-page="my-banks" href="#my-banks">题库</a></div></details>
-          <details class="library-nav" id="public-library-nav"><summary><svg aria-hidden="true"><use href="#i-globe"/></svg>公共资料库</summary><div class="library-subnav"><a class="nav-link" data-page="public-words" href="#public-words">单词本</a><a class="nav-link" data-page="public-banks" href="#public-banks">题库</a></div></details>
-        </div>
-      </nav>
-      <div id="admin-nav" class="admin-nav" hidden><p>系统管理</p><a class="nav-link" data-page="admin-users" href="#admin-users"><svg aria-hidden="true"><use href="#i-users"/></svg>用户管理</a><a class="nav-link" data-page="admin-books" href="#admin-books"><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料管理</a></div>
-      <div class="sidebar-deck" id="sidebar-deck" hidden>
-        <p class="sidebar-label">当前词库</p>
-        <a class="deck-link" href="#vocabulary">
-          <span class="deck-icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
-          <span class="deck-detail"><strong id="deck-title">GRE 词库</strong><small id="deck-count">正在读取词库</small></span>
+      <div class="sidebar-head">
+        <a href="#home" class="brand" aria-label="LexiStep 首页">
+          <img class="brand-mark" src="./styles/lexistep.svg" alt="" width="40" height="40">
+          <span class="brand-copy"><strong>Lexi<span class="brand-accent">Step</span></strong><small>你的英语学习空间</small></span>
         </a>
-        <button class="import-button" type="button" id="import-button"><svg aria-hidden="true"><use href="#i-upload"/></svg>导入词库</button>
+        <button id="close-nav" type="button" class="icon-button" aria-label="关闭导航"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="sidebar-scroll">
+        <nav class="nav" aria-label="主导航">
+          <div class="nav-main">
+            <a class="nav-link" data-page="home" href="#home"><svg aria-hidden="true"><use href="#i-home"/></svg>首页</a>
+            <div class="nav-group">
+              <div class="nav-parent">
+                <a class="nav-link" data-page="words" href="#words"><svg aria-hidden="true"><use href="#i-book"/></svg>背单词</a>
+                <button class="nav-toggle" type="button" aria-label="背单词子菜单" aria-controls="module-nav" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              </div>
+              <div id="module-nav" class="nav-panel" inert>
+                <div class="subnav">
+                  <a class="nav-link" data-page="practice" href="#practice"><svg aria-hidden="true"><use href="#i-cards"/></svg>学习</a>
+                  <a class="nav-link" data-page="quiz" href="#quiz"><svg aria-hidden="true"><use href="#i-quiz"/></svg>今日检测</a>
+                  <a class="nav-link" data-page="vocabulary" href="#vocabulary"><svg aria-hidden="true"><use href="#i-shelf"/></svg>词库</a>
+                  <a class="nav-link" data-page="review" href="#review"><svg aria-hidden="true"><use href="#i-review"/></svg>错题本<span id="nav-review-count" class="nav-count" hidden></span></a>
+                  <a class="nav-link" data-page="settings" href="#settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>学习设置</a>
+                </div>
+              </div>
+            </div>
+            <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
+            <a class="nav-link" data-page="speaking" href="#speaking"><svg aria-hidden="true"><use href="#i-mic"/></svg>雅思口语</a>
+          </div>
+          <div class="nav-libraries">
+            <div class="nav-group" id="my-library-nav">
+              <button type="button" class="nav-toggle nav-link" aria-expanded="false" aria-controls="my-library-links"><svg aria-hidden="true"><use href="#i-folder"/></svg>我的资料库<svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              <div id="my-library-links" class="nav-panel" inert>
+                <div class="subnav">
+                  <a class="nav-link" data-page="my-words" href="#my-words"><svg aria-hidden="true"><use href="#i-book"/></svg>单词本</a>
+                  <a class="nav-link" data-page="my-banks" href="#my-banks"><svg aria-hidden="true"><use href="#i-practice"/></svg>题库</a>
+                </div>
+              </div>
+            </div>
+            <div class="nav-group" id="public-library-nav">
+              <button type="button" class="nav-toggle nav-link" aria-expanded="false" aria-controls="public-library-links"><svg aria-hidden="true"><use href="#i-globe"/></svg>公共资料库<svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              <div id="public-library-links" class="nav-panel" inert>
+                <div class="subnav">
+                  <a class="nav-link" data-page="public-words" href="#public-words"><svg aria-hidden="true"><use href="#i-book"/></svg>单词本</a>
+                  <a class="nav-link" data-page="public-banks" href="#public-banks"><svg aria-hidden="true"><use href="#i-practice"/></svg>题库</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </nav>
+        <div id="admin-nav" class="admin-nav" hidden><p>系统管理</p><a class="nav-link" data-page="admin-users" href="#admin-users"><svg aria-hidden="true"><use href="#i-users"/></svg>用户管理</a><a class="nav-link" data-page="admin-books" href="#admin-books"><svg aria-hidden="true"><use href="#i-grid"/></svg>公共资料管理</a></div>
+        <div class="sidebar-deck" id="sidebar-deck" hidden>
+          <p class="sidebar-label">当前词库</p>
+          <a class="deck-link" href="#vocabulary">
+            <span class="deck-icon"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+            <span class="deck-detail"><strong id="deck-title">GRE 词库</strong><small id="deck-count">正在读取词库</small></span>
+          </a>
+          <button class="import-button" type="button" id="import-button"><svg aria-hidden="true"><use href="#i-upload"/></svg>导入词库</button>
+        </div>
       </div>
       <span id="storage-label" class="sr-only">进度保存在本机</span><footer class="sidebar-footer"><button id="account-button" class="account-button sidebar-account" type="button" title="设置与偏好" disabled><span class="account-avatar" aria-hidden="true">访</span><span class="account-copy"><strong>登录</strong><small>设置与偏好</small></span><svg class="account-gear" aria-hidden="true"><use href="#i-settings"/></svg></button></footer>
     </aside>
 
     <main class="workspace">
       <header class="topbar">
+        <button id="open-nav" type="button" class="icon-button" aria-label="打开导航" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-drawer"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
+        <a href="#home" class="mobile-brand brand-copy" aria-label="LexiStep 首页"><strong>Lexi<span class="brand-accent">Step</span></strong></a>
         <a id="practice-exit" class="text-button practice-exit" href="#words" hidden>返回</a>
-        <div class="breadcrumb"><span>学习空间</span><span class="crumb-separator" aria-hidden="true">/</span><strong id="page-name">首页</strong></div>
+        <div class="breadcrumb"><span id="page-section">学习空间</span><span class="crumb-separator" aria-hidden="true">/</span><strong id="page-name">首页</strong></div>
         <div class="top-actions">
-          <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
+          <button class="outline-button compact-import" type="button" id="mobile-import" title="导入词库" aria-label="导入词库" hidden><svg aria-hidden="true"><use href="#i-upload"/></svg><span>导入词库</span></button>
           <button id="fullscreen" class="outline-button" type="button" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#i-expand"/></svg><span>全屏</span></button>
           <details class="theme-picker" id="theme-picker">
             <summary class="outline-button icon-button" title="外观设置" aria-label="外观设置"><svg aria-hidden="true"><use href="#i-sun"/></svg></summary>
@@ -136,6 +169,7 @@
       <p id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></p>
     </main>
   </div>
+  <dialog id="nav-drawer" aria-label="学习空间导航"></dialog>
   <dialog id="import-dialog" aria-labelledby="import-title">
     <form id="import-form">
       <div class="dialog-heading">

@@ -27,6 +27,7 @@ import type { StudyRound, VocabularyProgress, WordFeedback } from '../vocabulary
 import type { VocabularyDeck, VocabularyWord } from '../vocabulary/vocabulary.ts';
 import type { AccountUser } from './account-ui.ts';
 import { downloadBlob, element, showPage } from '../dom.ts';
+import { setupNavigation } from './navigation.ts';
 
 function hasKey<T extends object>(value: T, key: string | undefined): key is Extract<keyof T, string> {
   return key !== undefined && Object.hasOwn(value, key);
@@ -37,6 +38,7 @@ const notice = element(document, '#storage-notice');
 const dialog = element<HTMLDialogElement>(document, '#import-dialog');
 const fullscreen = element<HTMLButtonElement>(document, '#fullscreen');
 const app = element(document, '.app');
+const updateNavigation = setupNavigation(app, view);
 const practiceExit = element<HTMLAnchorElement>(document, '#practice-exit');
 const deckCache = new Map<string, VocabularyDeck>();
 const unavailableDeck: VocabularyDeck = { id: BUILTIN_ID, name: '内置词库暂不可用', eligible: [], words: [], byId: new Map() };
@@ -351,19 +353,13 @@ function updatePage(focusAnswer = false) {
   practiceExit.hidden = !focused;
   practiceExit.href = gre?.back ?? '#words';
   if (snapshot.plan) prepareStudyProgress();
-  const title = gre ? 'GRE 刷题' : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
+  const title = gre ? gre.title : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
   element(document, '#page-name').textContent = title;
   document.title = `LexiStep · ${title}`;
-  element(document, '#module-nav').hidden = !inside || setup || unavailable;
+  updateNavigation(route, setup || unavailable ? 'words' : page, !!snapshot.plan && deck !== unavailableDeck, focused);
   element(document, '#sidebar-deck').hidden = !inside || setup || unavailable;
   element(document, '#mobile-import').hidden = !inside || setup || unavailable || practice;
-  if (page === 'my-words' || page === 'my-banks') element<HTMLDetailsElement>(document, '#my-library-nav').open = true;
-  if (page === 'public-words' || page === 'public-banks') element<HTMLDetailsElement>(document, '#public-library-nav').open = true;
   updateFullscreen();
-  for (const link of document.querySelectorAll<HTMLAnchorElement>('.nav-link')) {
-    if (link.dataset.page === (setup ? 'words' : page)) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
   visibleDate = dailyProgress(snapshot).date;
   if (unavailable) {
     view.innerHTML = `<div class="loading" role="alert"><p>暂时无法读取内置词库。原有学习记录已保留，可以先使用其他单词本或练习 GRE。</p>

@@ -1,7 +1,6 @@
-.speaking { max-width: 1060px; container-type: inline-size; }
+.speaking { container-type: inline-size; }
 .sp-head, .sp-controls, .sp-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
 .sp-head p { color: var(--accent); font: 650 .76rem var(--mono); letter-spacing: .12em; margin-bottom: 6px; }
-.sp-head h1 { font-size: clamp(1.55rem, 3vw, 2rem); }
 .sp-parts { display: flex; margin: 24px 0 16px; gap: 6px; padding: 5px; width: fit-content; border-radius: 14px; background: var(--field); }
 .sp-parts button { font-size: .9rem; background: transparent; color: var(--muted); border: 0; border-radius: 10px; padding: 10px 16px; }
 .sp-parts [aria-pressed=true] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
@@ -40,7 +39,7 @@
   .sp-parts b { display: block; }
   .sp-timer { gap: 6px; }
   .sp-active .sp-timer {
-    grid-row: 1; grid-template-columns: 1fr auto; position: sticky; top: 0; z-index: 1;
+    grid-row: 1; grid-template-columns: 1fr auto; position: sticky; top: var(--timer-offset, 0); z-index: 1;
     align-items: center; padding: 12px; border-color: var(--accent-line);
   }
   .sp-active .sp-timer label, .sp-active #sp-message { display: none; }
@@ -50,4 +49,15 @@
   .sp-prompt h2:not(:empty) { margin: 18px 0 12px; }
   .sp-row-actions { gap: 6px; }
   .sp-row-actions button { padding-inline: 5px; font-size: .8rem; }
+}
+@media (max-width: 960px) {
+  .sp-active { --timer-offset: 60px; }
+}
+@container (max-width: 335px) {
+  .sp-head { gap: 8px; }
+  .sp-head p { display: none; }
+  #sp-progress { font-size: .78rem; padding-inline: 8px; }
+  .sp-controls { gap: 4px 12px; }
+  #sp-question { flex-basis: 100%; max-width: none; }
+  #sp-next { margin-left: auto; }
 }

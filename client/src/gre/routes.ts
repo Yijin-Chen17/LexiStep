@@ -7,5 +7,8 @@ export function greRouteInfo(route: string) {
   const [path] = route.split('?', 2);
   if (path !== 'gre' && !path.startsWith('gre/')) return null;
   const practice = practiceRoute.exec(path);
-  return { practice: !!practice, back: practice ? `#gre/bank/${practice[1]}` : '#gre' };
+  const title = path === 'gre/import' ? '导入题包' : path === 'gre/pdf' ? '导入 PDF'
+    : draftRoute.test(path) ? '校对 PDF 题目' : bankRoute.test(path) ? '练习设置'
+      : practice ? '答题与报告' : 'GRE 刷题';
+  return { title, practice: !!practice, back: practice ? `#gre/bank/${practice[1]}` : '#gre' };
 }
