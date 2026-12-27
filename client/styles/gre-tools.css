@@ -1,0 +1,76 @@
+.gre-question-tools { display: inline-flex; gap: 6px; align-items: center; }
+.gre-question-tools > .outline-button { min-height: 32px; padding-inline: 10px; font-size: .8rem; }
+.gre-question-tools > .has-note { background: var(--accent-wash); color: var(--accent); border-color: var(--accent-line); }
+.gre-question-tools > .has-note::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+.gre-tool-dialog {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+.gre-tool-dialog.is-calculator { width: min(350px, calc(100vw - 24px)); }
+.gre-tool-dialog .dialog-heading { margin-bottom: 10px; }
+.gre-tool-dialog h2 { font-size: 1.05rem; }
+.gre-note-panel textarea {
+  display: block;
+  width: 100%;
+  height: clamp(120px, 34dvh, 320px);
+  padding: 12px;
+  resize: vertical;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--panel);
+  font: 1rem/1.6 var(--sans);
+}
+.gre-note-meta, .gre-tool-dialog .gre-tool-hint {
+  color: var(--muted);
+  margin: 10px 0;
+  font-size: .8rem;
+}
+.gre-note-meta { display: flex; justify-content: space-between; gap: 6px; font-variant-numeric: tabular-nums; }
+.gre-calc-screen { background: var(--field); border-radius: 10px; padding: 10px 12px; text-align: right; }
+.gre-calc-expression { font: .83rem/1.5 var(--mono); color: var(--muted); min-height: 1.5em; white-space: nowrap; overflow-x: auto; }
+.gre-calc-display { display: block; font: 600 clamp(1rem, 5vw, 1.35rem)/1.5 var(--mono); overflow-wrap: anywhere; }
+.gre-calc-display.is-error { color: var(--wrong); font-size: 1rem; }
+.gre-calc-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+.gre-calc-keys button {
+  min-height: 44px;
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
+  outline-offset: 1px;
+}
+.gre-calc-keys button:nth-child(4n), .gre-calc-keys button:nth-child(-n+3) { color: var(--accent); background: var(--accent-wash); }
+.gre-calc-keys button:last-child { background: var(--accent-fill); color: var(--accent-ink); }
+.gre-calc-keys button:hover { border-color: var(--accent); }
+.gre-calc-keys button:active { transform: translateY(1px); }
+.gre-calculator [data-record-result] { width: 100%; }
+.gre-calculator .gre-calc-warning { color: var(--wrong); margin: 8px 0; font-size: .85rem; }
+.gre-calc-warning:empty { display: none; }
+.gre-tool-dialog [data-tool-switch] { display: flex; color: var(--accent); margin: 4px auto 0; }
+
+@media (min-width: 960px) {
+  .gre-tool-dialog { margin-right: max(24px, calc((100vw - var(--workspace-width)) / 2)); }
+}
+@media (pointer: coarse) {
+  .gre-question-tools > .outline-button { min-height: 38px; }
+  .gre-tool-hint span { display: none; }
+}
+@media (max-width: 400px), (max-height: 560px) {
+  .gre-tool-dialog { padding: 10px 14px; }
+  .gre-tool-dialog .dialog-heading { margin-bottom: 6px; }
+}
+@media (max-height: 480px) {
+  .gre-calc-keys { gap: 4px; margin-top: 6px; }
+  .gre-calc-keys button { min-height: 34px; }
+  .gre-calc-screen { padding-block: 5px; }
+  .gre-tool-dialog .gre-tool-hint { margin-block: 4px; }
+}

@@ -1,0 +1,47 @@
+.gre-exam-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; margin-bottom: 12px; border-radius: 12px;
+  background: var(--accent-wash); color: var(--accent); font-size: .92rem;
+}
+.gre-exam-head button, #gre-mark { min-height: 32px; font-size: .85rem; }
+#gre-mark[aria-pressed=true] { background: var(--gold-wash); border-color: var(--gold-line); color: var(--gold); }
+.exam-clock { font: 600 1rem var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gre-sheet-dialog .exam-clock { margin-top: 12px; color: var(--accent); }
+.gre-exam .exam-clock.is-over { color: var(--wrong); }
+.gre-sheet-cell.is-filled { background: var(--accent-wash); color: var(--accent); border-color: var(--accent-line); }
+#gre-exam-status:not(.gre-field-error) { font-size: .82rem; color: var(--muted); }
+.gre-exam .gre-sheet-dialog .gre-help { line-height: 1.6; }
+.gre-issue { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.gre-issue h2 { font-size: 1rem; color: var(--accent); }
+.gre-issue p { line-height: 1.7; }
+.gre-issue .gre-original-text { font: 600 1.35rem/1.5 Georgia, serif; }
+.gre-issue textarea {
+  flex: 1; width: 100%; min-height: 180px; padding: 20px;
+  border: 0; border-radius: 12px; background: var(--surface); color: var(--text); resize: none;
+  font: 1.05rem/1.65 Georgia, serif;
+}
+.gre-issue .gre-answer-bar { display: flex; justify-content: space-between; align-items: center; }
+.gre-issue .gre-answer-bar button { min-height: 40px; }
+.gre-report-metrics { display: grid; gap: 10px; grid-template-columns: 1fr 2fr 2fr; }
+.gre-report-metrics > div { background: var(--accent-wash); border-radius: 10px; padding: 14px 6px; font-size: .85rem; color: var(--muted); }
+.gre-report-metrics strong { display: block; font-size: 1.1rem; color: var(--accent); margin-top: 6px; }
+.gre-essay-review { text-align: left; border-block: 1px solid var(--line); margin-bottom: 16px; padding: 14px 0; overflow-wrap: anywhere; }
+.gre-essay-review summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.gre-essay-review h3 { margin-top: 16px; font-size: 1rem; line-height: 1.6; }
+.gre-completion-grid h3 { grid-column: 1 / -1; text-align: left; font-size: .95rem; margin-top: 10px; }
+@media (max-width: 900px) {
+  .gre-issue { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .gre-issue textarea { min-height: 42dvh; }
+  .gre-exam-head { position: sticky; top: 0; z-index: 3; padding: 8px; font-size: .8rem; }
+  .gre-exam-head .gre-actions { flex: 1 0 100%; justify-content: space-between; gap: 4px; }
+  .gre-exam-head .exam-clock { font-size: .86rem; }
+  .gre-exam .gre-answer-bar .gre-actions { gap: 4px; }
+  .gre-exam .gre-answer-bar button { padding-inline: 8px; font-size: .85rem; }
+  .gre-exam .gre-practice-heading h1 { font-size: 1rem; }
+}
+@media (max-width: 560px) {
+  .gre-completion { padding: 24px 12px; }
+  .gre-report-metrics { gap: 5px; }
+  .gre-report-metrics > div { font-size: .74rem; }
+  .gre-report-metrics strong { font-size: .88rem; }
+}

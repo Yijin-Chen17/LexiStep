@@ -1,5 +1,6 @@
 import type { GreBank } from '../../../shared/gre-bank.ts';
 import type { GreAttempt, GreDraft, GreFeedback, GreSession } from './types.ts';
+import { withArchive } from './practice/archive.ts';
 
 interface StoreValues {
   banks: GreBank;
@@ -94,14 +95,99 @@ export function normalizeSession(session: GreSession): GreSession {
     selections[activeId] = [...session.selection];
   }
   const pendingTimes = Object.assign(Object.create(null), session.pendingTimes);
-  return { ...session, answers, selections, pendingTimes };
+  const notes = Object.assign(Object.create(null), session.notes);
+  return { ...session, answers, selections, pendingTimes, notes };
 }
 
 function activeSession(raw: GreSession | undefined, expected: GreSession) {
-  if (!raw || raw.id !== expected.id || raw.index !== expected.index || !!raw.completed !== !!expected.completed) {
+  if (!raw || raw.exam || expected.exam || raw.id !== expected.id || raw.index !== expected.index || !!raw.completed !== !!expected.completed) {
     throw new Error('练习已在另一个窗口更新，请刷新。');
   }
   return normalizeSession(raw);
+}
+
+function nextTimestamp(session?: GreSession) {
+  return Math.max(Date.now(), (session?.updatedAt ?? 0) + 1);
+}
+
+export function sessionWithNote(raw: GreSession | undefined, expected: GreSession, questionId: string, note: string) {
+  const current = activeSession(raw, expected);
+  if (current.completed || current.queue[current.index] !== questionId) throw new Error('当前练习题已变更，请刷新。');
+  if ([...note].length > 2000) throw new Error('每题草稿最多可写 2000 字。');
+  const notes = current.notes!;
+  if (note) notes[questionId] = note;
+  else delete notes[questionId];
+  if (new TextEncoder().encode(JSON.stringify(notes)).byteLength > 256 * 1024) {
+    throw new Error('本轮草稿已达 256 KiB，请删减部分内容。');
+  }
+  return { ...current, updatedAt: nextTimestamp(current) };
+}
+
+// An exam draft may advance its index or section. Its saved revision, not the
+// question currently displayed, identifies which draft the writer read.
+export function examUpdate(raw: GreSession | undefined, session: GreSession): GreSession {
+  if (!raw?.exam || raw.completed || !session.exam || raw.id !== session.id || raw.updatedAt !== session.updatedAt) {
+    throw new Error('考试已交卷或在另一个窗口更新，请刷新。');
+  }
+  if (raw.queue.length !== session.queue.length || raw.queue.some((id, index) => session.queue[index] !== id)) {
+    throw new Error('本场试题已变更，请重新载入考试。');
+  }
+  return {
+    ...session, archive: raw.archive, completed: false, updatedAt: nextTimestamp(raw),
+    feedback: null, records: [], answers: Object.create(null), results: [],
+  };
+}
+
+function recordAttempt(input: GreFeedback, previous: GreAttempt | undefined, time: number) {
+  const feedback = { ...input, repeat: (previous?.tries ?? 0) > 0 };
+  const attempt: GreAttempt = {
+    questionId: feedback.questionId,
+    tries: (previous?.tries ?? 0) + 1,
+    wrong: (previous?.wrong ?? 0) + Number(!feedback.correct),
+    lastCorrect: feedback.correct,
+    lastSelection: feedback.submitted,
+    lastAt: new Date(time).toISOString(),
+    starred: previous?.starred,
+    starredAt: previous?.starredAt,
+    lastDurationMs: feedback.durationMs,
+  };
+  return { feedback, attempt };
+}
+
+export function examSubmission(raw: GreSession | undefined, session: GreSession, feedback: readonly GreFeedback[],
+  previous: ReadonlyMap<string, GreAttempt>) {
+  const next = examUpdate(raw, session);
+  const queue = new Set(next.queue);
+  const answers: Record<string, GreFeedback> = Object.create(null);
+  const attempts: GreAttempt[] = [];
+  for (const item of feedback) {
+    const id = item.questionId;
+    if (!queue.has(id) || answers[id]) throw new Error('交卷记录包含重复或不属于本轮的题目。');
+    if (!item.submitted.length) continue;
+    const result = recordAttempt(item, previous.get(id), next.updatedAt!);
+    answers[id] = result.feedback;
+    attempts.push(result.attempt);
+  }
+  const records = next.queue.filter(id => answers[id]).map(id => answers[id]);
+  return {
+    session: { ...next, completed: true, answers, records, results: records.map(item => item.correct) },
+    attempts,
+  };
+}
+
+export function mergeSessions(local: GreSession | undefined, incoming: GreSession | null) {
+  if (!incoming) return local ?? null;
+  if (!local) return withArchive(incoming);
+  const newer = (incoming.updatedAt ?? 0) - (local.updatedAt ?? 0);
+  const score = (session: GreSession) => Object.keys(normalizeSession(session).answers ?? {}).length;
+  // A later autosave from another device cannot reopen a submitted exam,
+  // even if its report has since moved into the other device's archive.
+  const submitted = (draft: GreSession, other: GreSession) => !!draft.exam && !draft.completed &&
+    ((other.id === draft.id && other.completed) || other.archive?.some(item => item.id === draft.id && item.completed));
+  if (submitted(local, incoming)) return withArchive(incoming, local);
+  if (submitted(incoming, local)) return withArchive(local, incoming);
+  const preferIncoming = newer > 0 || (newer === 0 && score(incoming) > score(local));
+  return preferIncoming ? withArchive(incoming, local) : withArchive(local, incoming);
 }
 
 export function mergeAttempts(local: readonly GreAttempt[], incoming: readonly GreAttempt[]): GreAttempt[] {
@@ -205,7 +291,7 @@ export async function bankStats(store: GreStorage, banks: readonly GreBank[]) {
       practiced++;
       if (!item.lastCorrect) wrong++;
     }
-    const active = !!session && !session.completed && session.index < session.queue.length;
+    const active = !!session && !session.completed && (!!session.exam || session.index < session.queue.length);
     return { bank, practiced, wrong, active };
   }));
 }
@@ -287,19 +373,8 @@ export function greStorage(accountId?: string) {
           if (item !== localAttempts[index]) attempts.put(item, key(bank, item.questionId));
         });
         const localSession = await result<GreSession | undefined>(sessions.get(key(bank)));
-        let chosenSession = localSession ?? null;
-        if (incomingSession) {
-          if (!localSession) {
-            chosenSession = incomingSession;
-          } else {
-            const newer = (incomingSession.updatedAt ?? 0) - (localSession.updatedAt ?? 0);
-            const score = (session: GreSession) => Object.keys(normalizeSession(session).answers ?? {}).length;
-            if (newer > 0 || (newer === 0 && score(incomingSession) > score(localSession))) {
-              chosenSession = incomingSession;
-            }
-          }
-          if (chosenSession === incomingSession) sessions.put(incomingSession, key(bank));
-        }
+        const chosenSession = mergeSessions(localSession, incomingSession);
+        if (chosenSession && chosenSession !== localSession) sessions.put(chosenSession, key(bank));
         return { session: chosenSession, attempts: mergedAttempts };
       }),
     newSession: (bank: string, session: GreSession, expected?: GreSession) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
@@ -308,24 +383,46 @@ export function greStorage(accountId?: string) {
           latest?.feedback?.questionId !== expected?.feedback?.questionId || latest?.updatedAt !== expected?.updatedAt) {
         throw new Error('练习已在另一个窗口更新，请刷新。');
       }
-      const normalized = normalizeSession({ ...session, updatedAt: Date.now() });
+      const normalized = withArchive(normalizeSession({ ...session, updatedAt: nextTimestamp(latest) }), latest);
       sessions.put(normalized, key(bank));
       return normalized;
     }),
+    saveNote: (bank: string, session: GreSession, questionId: string, note: string) =>
+      transaction(['sessions'], 'readwrite', async ({ sessions }) => {
+        const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
+        sessions.put(sessionWithNote(raw, session, questionId, note), key(bank));
+      }),
+    saveExam: (bank: string, session: GreSession) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
+      const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
+      const next = examUpdate(raw, session);
+      sessions.put(next, key(bank));
+      return next;
+    }),
+    submitExam: (bank: string, session: GreSession, feedback: GreFeedback[]): Promise<GreSession> =>
+      transaction(['sessions', 'attempts'], 'readwrite', async ({ sessions, attempts }) => {
+        const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
+        const prior = await Promise.all(feedback.map(item =>
+          result<GreAttempt | undefined>(attempts.get(key(bank, item.questionId)))));
+        const previous = new Map(prior.flatMap(item => item ? [[item.questionId, item] as const] : []));
+        const submission = examSubmission(raw, session, feedback, previous);
+        for (const item of submission.attempts) attempts.put(item, key(bank, item.questionId));
+        sessions.put(submission.session, key(bank));
+        return submission.session;
+      }),
     saveTiming: (bank: string, session: GreSession, elapsedMs: number) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
       const current = await result<GreSession | undefined>(sessions.get(key(bank)));
-      if (!current || current.completed || current.id !== session.id || current.index !== session.index ||
+      if (!current || current.exam || session.exam || current.completed || current.id !== session.id || current.index !== session.index ||
           Object.hasOwn(current.answers ?? {}, current.queue[current.index]) || (current.elapsedMs ?? 0) >= elapsedMs) return;
-      sessions.put({ ...current, elapsedMs, pendingTimes: session.pendingTimes, updatedAt: Date.now() }, key(bank));
+      sessions.put({ ...current, elapsedMs, pendingTimes: session.pendingTimes, updatedAt: nextTimestamp(current) }, key(bank));
     }),
     saveSelection: (bank: string, session: GreSession, selection: string[]) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
       const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
-      if (!raw || raw.completed || raw.id !== session.id || raw.index !== session.index) return;
+      if (!raw || raw.exam || session.exam || raw.completed || raw.id !== session.id || raw.index !== session.index) return;
       const current = normalizeSession(raw);
       const questionId = current.queue[current.index];
       if (!questionId || current.answers?.[questionId]) return;
       const selections = { ...(current.selections ?? {}), [questionId]: selection };
-      sessions.put({ ...current, selection, selections, updatedAt: Date.now() }, key(bank));
+      sessions.put({ ...current, selection, selections, updatedAt: nextTimestamp(current) }, key(bank));
     }),
     jumpTo: (bank: string, session: GreSession, nextIndex: number, elapsedMs?: number) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
       const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
@@ -342,7 +439,7 @@ export function greStorage(accountId?: string) {
         completed: false,
         elapsedMs: elapsedMs ?? current.elapsedMs,
         pendingTimes: session.pendingTimes ?? current.pendingTimes,
-        updatedAt: Date.now(),
+        updatedAt: nextTimestamp(current),
       };
       sessions.put(next, key(bank));
       return next;
@@ -351,20 +448,13 @@ export function greStorage(accountId?: string) {
       const raw = await result<GreSession | undefined>(sessions.get(key(bank)));
       const current = activeSession(raw, session);
       const questionId = current.queue[current.index];
-      if (questionId !== feedback.questionId) throw new Error('当前练习题已变更，请刷新。');
+      if (current.completed || questionId !== feedback.questionId) throw new Error('当前练习题已变更，请刷新。');
       if (current.answers?.[questionId]) return { session: current, recorded: false };
       const previous = await result<GreAttempt | undefined>(attempts.get(key(bank, questionId)));
-      attempts.put({
-        questionId,
-        tries: (previous?.tries ?? 0) + 1,
-        wrong: (previous?.wrong ?? 0) + Number(!feedback.correct),
-        lastCorrect: feedback.correct,
-        lastSelection: feedback.submitted,
-        lastAt: new Date().toISOString(),
-        starred: previous?.starred,
-        starredAt: previous?.starredAt,
-        lastDurationMs: feedback.durationMs,
-      }, key(bank, questionId));
+      const updatedAt = nextTimestamp(current);
+      const recorded = recordAttempt(feedback, previous, updatedAt);
+      feedback = recorded.feedback;
+      attempts.put(recorded.attempt, key(bank, questionId));
       const pendingTimes = { ...(session.pendingTimes ?? current.pendingTimes) };
       delete pendingTimes[questionId];
       const answers = { ...current.answers, [questionId]: feedback };
@@ -381,7 +471,7 @@ export function greStorage(accountId?: string) {
         results,
         elapsedMs: elapsedMs ?? current.elapsedMs,
         pendingTimes,
-        updatedAt: Date.now(),
+        updatedAt,
       };
       sessions.put(next, key(bank));
       return { session: next, recorded: true };
@@ -394,7 +484,7 @@ export function greStorage(accountId?: string) {
         completed: true,
         elapsedMs: elapsedMs ?? current.elapsedMs,
         pendingTimes: session.pendingTimes ?? current.pendingTimes,
-        updatedAt: Date.now(),
+        updatedAt: nextTimestamp(current),
       };
       sessions.put(next, key(bank));
       return next;

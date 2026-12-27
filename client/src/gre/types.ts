@@ -12,12 +12,18 @@ export interface GreCheckinInfo {
   renderHistory: (row: HTMLElement) => void;
 }
 
+export interface GreDailyAttempt {
+  bankTitle: string;
+  correct: boolean;
+  durationMs: number;
+}
+
 export interface GreScreenContext {
   store: GreStorage;
   navigate: (route: string) => void;
   signal: AbortSignal;
   accountId?: string;
-  onGreAttempt?: (info: { bankTitle: string; correct: boolean; durationMs: number }) => void;
+  onGreAttempt?: (info: GreDailyAttempt | GreDailyAttempt[]) => void;
   getCheckinInfo?: () => GreCheckinInfo;
 }
 
@@ -68,6 +74,25 @@ export interface GreFeedback {
   submitted: string[];
   correct: boolean;
   durationMs?: number;
+  repeat?: boolean;
+}
+
+export interface ExamSection {
+  subject: 'issue' | 'verbal' | 'quant' | 'mixed';
+  ids: string[];
+  seconds: number;
+  usedMs?: number;
+}
+
+export interface GreExam {
+  kind: 'timed' | 'mock';
+  sections: ExamSection[];
+  shortened: boolean;
+  section: number;
+  deadline: number;
+  marked: string[];
+  essay: string;
+  prompt: string;
 }
 
 export interface GreSession {
@@ -85,6 +110,9 @@ export interface GreSession {
   paceSeconds?: number;
   completed?: boolean;
   updatedAt?: number;
+  exam?: GreExam;
+  archive?: GreSession[];
+  notes?: Record<string, string>;
 }
 
 export interface GreAttempt {

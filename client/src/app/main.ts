@@ -410,7 +410,8 @@ function updatePage(focusAnswer = false) {
         navigate,
         signal,
         onGreAttempt(info) {
-          recordGreDaily(snapshot, info);
+          const now = Date.now();
+          for (const item of Array.isArray(info) ? info : [info]) recordGreDaily(snapshot, item, now);
           void persist();
         },
         getCheckinInfo() {

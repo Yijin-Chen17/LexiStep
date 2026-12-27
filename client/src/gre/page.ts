@@ -1,6 +1,8 @@
+import '../../styles/gre-start.css';
 import { paceOptions } from './practice/report.ts';
-import { matchingQuestions, questionSearchText, roundLimit, roundSizes } from './practice/queue.ts';
-import { QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
+import { matchingQuestions, questionQueue, questionSearchText, roundSizes } from './practice/queue.ts';
+import { buildExamPlan, issuePromptLimit, maxMinutes, timedPresets } from './practice/plan.ts';
+import { BANK_LIMITS, QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
 import { PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 import { readBundle, writeBundle } from './bundle.ts';
 import { randomGreId } from './crypto.ts';
@@ -13,7 +15,7 @@ import { pushGreBank, pushGreDeleteBank, pushGreProgress, syncGreAccount } from 
 import type { GreBank } from '../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../shared/validation.ts';
 import { downloadBlob, element, showPage } from '../dom.ts';
-import type { DraftDocument, GreAttempt, GreCheckinInfo, GreMode, GreScreenContext } from './types.ts';
+import type { DraftDocument, GreAttempt, GreCheckinInfo, GreExam, GreMode, GreScreenContext, GreSession } from './types.ts';
 import type { GreStorage } from './storage.ts';
 
 const modes = new Set<string>(['resume', 'review', 'all', 'verbal', 'quant', 'wrong', 'starred', ...Object.keys(QUESTION_TYPES)]);
@@ -51,9 +53,10 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   const checkin = context.getCheckinInfo?.();
   const goalOptions = [1, 3, 5, 10, 15, 20, 30];
   const showDemo = !banks.some((bank) => bank.bank_id === sampleBank.bank_id);
+  const hasMock = banks.some((bank) => bank.bank_id === 'lexistep-practice-set-01');
   const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">添加原创演示题库</button>`;
   view.innerHTML = `<section class="gre-page gre-hub">
-    <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">按题型或章节练习，回看错题与收藏。</p></div>
+    <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">打开题库，选择自由练习、限时训练或完整模考。</p></div>
       <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a></div></header>
     ${checkin ? `<section class="gre-daily-card" aria-labelledby="gre-daily-label">
       <div class="gre-daily-info">
@@ -75,6 +78,10 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       <div class="checkin-history-row" id="gre-checkin-history" hidden></div>
     </section>` : ''}
     ${accountId ? '<p class="gre-help" id="gre-sync-status" role="status"></p>' : ''}
+    <section class="gre-mock-invite">
+      <div><h2>原创模考训练卷 01</h2><p>Issue 写作 + 54 道客观题 · 共 118 分钟 · 含解析</p></div>
+      <button type="button" class="outline-button" id="gre-full-demo">${hasMock ? '打开模考设置' : '添加训练卷并设置模考'}</button>
+    </section>
     <section class="gre-bank-section" aria-labelledby="gre-banks-heading">
       <header class="gre-bank-section-head"><h2 id="gre-banks-heading">我的题库</h2>${banks.length && showDemo ? demoButton('text-button') : ''}</header>
       <div class="gre-bank-list" id="gre-banks-list">${banks.length ? '' : `<div class="gre-bank-empty">
@@ -251,22 +258,25 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
     });
   }
 
-  const button = view.querySelector<HTMLButtonElement>('#gre-demo');
-  button?.addEventListener('click', async () => {
+  async function addPracticeSet(button: HTMLButtonElement, full: boolean) {
     button.disabled = true;
     try {
-      validateBank(sampleBank);
-      const existing = await store.bank(sampleBank.bank_id);
+      const selected = full ? (await import('./mock/bank.ts')).mockBank : validateBank(sampleBank);
+      const existing = await store.bank(selected.bank_id);
       signal.throwIfAborted();
       if (!existing) {
-        await store.importBank(sampleBank, new Map());
-        void pushGreBank(accountId, store, sampleBank).catch(() => {});
+        await store.importBank(selected, new Map());
+        void pushGreBank(accountId, store, selected).catch(() => {});
       }
-      if (!signal.aborted) navigate(`gre/bank/${sampleBank.bank_id}`);
+      if (!signal.aborted) navigate(`gre/bank/${selected.bank_id}${full ? '?kind=mock' : ''}`);
     } catch (error) {
       if (!signal.aborted) element(view, '#gre-hub-error').textContent = errorMessage(error);
     } finally { button.disabled = false; }
-  });
+  }
+  const button = view.querySelector<HTMLButtonElement>('#gre-demo');
+  button?.addEventListener('click', () => void addPracticeSet(button, false));
+  const full = element<HTMLButtonElement>(view, '#gre-full-demo');
+  full.onclick = () => void addPracticeSet(full, true);
 }
 
 export async function createPdfDraft({ store, file, answerFile, title, autoScan, target = 'private', signal }: {
@@ -407,7 +417,56 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
 
 type QuestionFilter = 'all' | 'unpracticed' | 'wrong' | 'correct' | 'starred';
 
-async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: GreBank }) {
+function roundName(session: GreSession) {
+  if (!session.exam) return '自由练习';
+  return session.exam.kind === 'timed' ? '限时训练' : session.exam.shortened ? '缩短版模考' : '完整模考';
+}
+
+// Show the section that will open on resume, without writing to the saved exam.
+function examProgress(exam: GreExam) {
+  const now = Date.now();
+  let { section, deadline } = exam;
+  while (now >= deadline && section + 1 < exam.sections.length) {
+    deadline += exam.sections[++section].seconds * 1000;
+  }
+  if (deadline <= now) return '本场时间已到，请继续查看结果';
+  const title = { issue: 'Issue 写作', verbal: 'Verbal', quant: 'Quant', mixed: '综合' }[exam.sections[section].subject];
+  return `第 ${section + 1} / ${exam.sections.length} 节 ${title} · 本节剩余 ${formatDuration(Math.ceil((deadline - now) / 1000) * 1000)}`;
+}
+
+function renderRoundLinks(view: HTMLElement, bankId: string, session: GreSession, signal: AbortSignal) {
+  const route = `gre/practice/${bankId}/resume`;
+  const panel = element(view, '#gre-round-links');
+  if (!session.completed && session.exam) {
+    const exam = session.exam;
+    const note = document.createElement('p');
+    panel.className = 'gre-exam-resume';
+    panel.append(note, link('继续' + roundName(session), route, 'primary-button'));
+    const update = () => { note.textContent = `${roundName(session)} · ${examProgress(exam)}。离开页面不会暂停倒计时。`; };
+    update();
+    const timer = window.setInterval(() => {
+      if (panel.isConnected) update();
+      else window.clearInterval(timer);
+    }, 1000);
+    signal.addEventListener('abort', () => window.clearInterval(timer), { once: true });
+  }
+  const archive = session.archive?.filter((entry) => entry.completed) ?? [];
+  if (!archive.length) return;
+  const details = document.createElement('details');
+  details.className = 'gre-report-archive';
+  const summary = document.createElement('summary');
+  summary.textContent = `历史报告（${archive.length}）`;
+  details.append(summary);
+  for (const previous of archive) {
+    const date = previous.updatedAt ? new Date(previous.updatedAt).toLocaleString('zh-CN') + ' · ' : '';
+    const answered = Object.keys(normalizeSession(previous).answers ?? {}).length;
+    const title = `${date}${roundName(previous)} · 已答 ${answered} / ${previous.queue.length} 题`;
+    details.append(link(title, `${route}?report=${encodeURIComponent(previous.id)}`, 'gre-report-link'));
+  }
+  element(view, '.gre-bank-shortcuts').after(details);
+}
+
+async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: GreBank }, openMock = false) {
   const { store, navigate, signal, accountId } = context;
   let { bank } = context;
   const [rawSession, attempts] = await Promise.all([store.session(bank.bank_id), store.attempts(bank.bank_id)]);
@@ -418,7 +477,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
 
   const attemptMap = new Map<string, GreAttempt>(attempts.map((item) => [item.questionId, item]));
   const session = rawSession ? normalizeSession(rawSession) : null;
-  const unfinished = session && !session.completed && session.index < session.queue.length ? session : null;
+  const unfinished = session && !session.completed && (session.exam || session.index < session.queue.length) ? session : null;
   const groups = [...new Set(bank.questions.map((question) => question.group))];
 
   function computeMetrics() {
@@ -461,8 +520,15 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
       <div class="gre-stat-card"><span>待重练错题</span><strong>${metrics.wrong.length}</strong></div>
       <div class="gre-stat-card"><span>已收藏题目</span><strong id="gre-star-total"></strong></div>
     </div>
+    <div id="gre-round-links"></div>
     <form class="gre-bank-start" id="gre-start-form">
-      <div class="gre-start-fields">
+      <div class="gre-mode-picker" role="radiogroup" aria-label="练习模式">
+        <label><input type="radio" name="kind" value="free" checked>自由练习</label>
+        <label><input type="radio" name="kind" value="timed">限时训练</label>
+        <label><input type="radio" name="kind" value="mock">完整模考</label>
+      </div>
+      <fieldset class="gre-start-fields" data-setup="free">
+        <legend class="sr-only">自由练习设置</legend>
         <label>练习范围 <select name="mode"><option value="all">全部题目</option>
           <option value="verbal">Verbal</option><option value="quant">Quant</option>
           <option value="wrong">错题</option><option value="starred">已收藏</option>
@@ -473,16 +539,37 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
           ${roundSizes.map((size) => `<option value="${size}">最多 ${size} 题</option>`).join('')}</select></label>
         <label>每题配速 <select name="pace"><option value="">不限时</option>
           ${paceOptions.map((seconds) => `<option value="${seconds}">${seconds} 秒提醒</option>`).join('')}</select></label>
+      </fieldset>
+      <fieldset class="gre-start-fields" data-setup="timed" hidden disabled>
+        <legend class="sr-only">限时训练设置</legend>
+        <label class="gre-preset-field">节次与限时<select name="preset">
+          ${timedPresets.map((preset) => `<option value="${preset.id}">${preset.name} · ${preset.count} 题 / ${preset.minutes} 分钟</option>`).join('')}
+          <option value="custom">自定义题数和时长</option></select></label>
+        <label>科目<select name="subject"><option value="all">综合</option><option value="verbal">Verbal</option><option value="quant">Quant</option></select></label>
+        <label>题数<input type="number" name="count" inputmode="numeric" min="1" max="${BANK_LIMITS.entries}" step="1" value="${Math.min(bank.questions.length, 12)}" required></label>
+        <label>时长（分钟）<input type="number" name="minutes" inputmode="numeric" min="1" max="${maxMinutes}" step="1" value="${Math.ceil(Math.min(bank.questions.length, 12) * 1.5)}" required></label>
+      </fieldset>
+      <fieldset data-setup="mock" hidden disabled>
+        <legend class="sr-only">完整模考设置</legend>
+        <ol id="gre-section-preview" aria-label="各节顺序与时间"></ol>
+        <details class="gre-issue-setup"><summary>自定义 Issue 题目（可选）</summary>
+          <label><span class="sr-only">Issue 写作题目</span><textarea rows="3" name="prompt" maxlength="${issuePromptLimit}" placeholder="留空使用原创题目，最多 ${issuePromptLimit} 字"></textarea></label>
+        </details>
+      </fieldset>
+      <div class="gre-actions gre-round-options">
+        <label class="gre-check"><input type="checkbox" name="untried">只练未做题</label>
+        <label class="gre-check"><input type="checkbox" name="shuffle"><span id="gre-shuffle-label">乱序出题</span></label>
+        <label class="gre-check"><input type="checkbox" name="grouped">按材料整组练</label>
+        <label class="gre-check" hidden><input type="checkbox" name="short">题量不足时使用缩短版</label>
       </div>
-      <div class="gre-actions"><label class="gre-check"><input type="checkbox" name="untried">只练未做题</label>
-        <label class="gre-check"><input type="checkbox" name="shuffle">乱序出题</label></div>
-      <div class="gre-actions">
-        <button class="primary-button" type="submit">开始练习</button>
+      <div class="gre-start-footer">
+        <p class="gre-help" id="gre-plan-preview" role="status"></p>
+        <button class="primary-button" type="submit" aria-describedby="gre-plan-preview">开始练习</button>
       </div>
     </form>
     <div class="gre-actions gre-bank-shortcuts">
         ${session?.completed ? `<a class="outline-button" href="#gre/practice/${bank.bank_id}/resume">查看上轮报告</a>` : ''}
-        ${unfinished ? `<a class="outline-button" href="#gre/practice/${bank.bank_id}/resume">继续上次练习（第 ${unfinished.index + 1}/${unfinished.queue.length} 题）</a>` : ''}
+        ${unfinished && !unfinished.exam ? `<a class="outline-button" href="#gre/practice/${bank.bank_id}/resume">继续上次练习（第 ${unfinished.index + 1}/${unfinished.queue.length} 题）</a>` : ''}
         ${metrics.wrong.length ? `<button class="outline-button" type="button" id="gre-practice-wrong">重练错题 (${metrics.wrong.length})</button>` : ''}
         <button class="outline-button" type="button" id="gre-practice-starred" hidden></button>
     </div>
@@ -501,6 +588,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     </section>
   </section>`;
 
+  if (session) renderRoundLinks(view, bank.bank_id, session, signal);
   const tools = element<HTMLDetailsElement>(view, '.bank-tools');
   const summary = element(tools, 'summary');
   tools.addEventListener('click', (event) => {
@@ -528,10 +616,12 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   const error = element(view, '#gre-bank-error');
 
   function confirmStart(targetRoute: string) {
-    if (unfinished) {
+    if (unfinished?.exam) {
+      if (!window.confirm(`${roundName(unfinished)} · ${examProgress(unfinished.exam)}。开始新一轮将放弃当前进度，继续吗？`)) return;
+    } else if (unfinished) {
       const answeredCount = Object.keys(unfinished.answers ?? {}).length;
       if (!window.confirm(`当前有未完成的练习（已答 ${answeredCount} / ${unfinished.queue.length} 题），重新开始将覆盖上次进度，继续吗？`)) return;
-    } else if (session?.completed && session.queue.some((id) => !session.answers?.[id])) {
+    } else if (session?.completed && !session.exam && session.queue.some((id) => !session.answers?.[id])) {
       if (!window.confirm('上轮报告还有未答题，开始新一轮后将无法补答。继续吗？')) return;
     }
     navigate(targetRoute);
@@ -588,37 +678,92 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     }
   });
 
-  function startOptions() {
-    const data = new FormData(startForm);
-    const mode = String(data.get('mode') ?? 'all');
-    const group = String(data.get('group') ?? '');
-    const query = new URLSearchParams();
-    if (group) query.set('group', group);
-    if (data.has('shuffle')) query.set('shuffle', '1');
-    if (data.has('untried')) query.set('untried', '1');
-    if (data.get('pace')) query.set('pace', String(data.get('pace')));
-    if (data.get('limit')) query.set('limit', String(data.get('limit')));
-    const matches = isGreMode(mode) ? matchingQuestions(bank.questions, attemptMap, mode, query) : [];
-    return { mode, query, count: roundLimit(query, matches.length) };
+  const preset = element<HTMLSelectElement>(startForm, '[name="preset"]');
+  const preview = element(startForm, '#gre-plan-preview');
+  const sectionPreview = element(startForm, '#gre-section-preview');
+  const startButton = element<HTMLButtonElement>(startForm, 'button[type="submit"]');
+  const grouped = element<HTMLInputElement>(startForm, '[name="grouped"]');
+  const short = element<HTMLInputElement>(startForm, '[name="short"]');
+  if (bank.questions.filter((question) => question.section === 'verbal').length < 12) preset.value = 'custom';
+
+  function showSections(sections?: { ids: string[]; seconds: number }[]) {
+    const labels = ['Issue', ...timedPresets.map((item) => item.name)];
+    const defaults = [{ count: 0, minutes: 30 }, ...timedPresets];
+    sectionPreview.replaceChildren(...labels.map((label, index) => {
+      const item = document.createElement('li');
+      const title = document.createElement('strong');
+      title.textContent = label;
+      const count = sections ? sections[index].ids.length : defaults[index].count;
+      const minutes = sections ? sections[index].seconds / 60 : defaults[index].minutes;
+      item.append(title, `${index ? count + ' 题' : '写作'} · ${minutes} 分钟`);
+      return item;
+    }));
   }
 
   function updateStartButton() {
+    const kind = element<HTMLInputElement>(startForm, '[name="kind"]:checked').value;
+    for (const fields of startForm.querySelectorAll<HTMLFieldSetElement>('[data-setup]')) {
+      fields.hidden = fields.disabled = fields.dataset.setup !== kind;
+    }
+    const custom = preset.value === 'custom';
+    for (const field of startForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name="subject"], [name="count"], [name="minutes"]')) {
+      field.closest('label')!.hidden = field.disabled = !custom;
+    }
+    grouped.closest('label')!.hidden = grouped.disabled = kind !== 'free';
+    short.closest('label')!.hidden = short.disabled = kind !== 'mock';
+    element(startForm, '#gre-shuffle-label').textContent = kind === 'free' && !grouped.checked ? '乱序出题' : '题组间乱序';
     const untried = element<HTMLInputElement>(startForm, '[name="untried"]');
-    untried.disabled = element<HTMLSelectElement>(startForm, '[name="mode"]').value === 'wrong';
+    untried.disabled = kind === 'free' && element<HTMLSelectElement>(startForm, '[name="mode"]').value === 'wrong';
     if (untried.disabled) untried.checked = false;
-    const { count } = startOptions();
-    const button = element<HTMLButtonElement>(startForm, 'button[type="submit"]');
-    button.disabled = !count;
-    button.textContent = count ? `开始练习（${count} 题）` : '当前范围没有可练习题目';
+    const data = new FormData(startForm);
+    const mode = String(data.get('mode') ?? data.get('subject') ?? 'all');
+    const query = new URLSearchParams();
+    for (const key of ['group', 'pace', 'limit', 'preset', 'count', 'minutes', 'prompt']) {
+      const value = String(data.get(key) ?? '').trim();
+      if (value) query.set(key, value);
+    }
+    for (const key of ['shuffle', 'untried', 'grouped', 'short']) if (data.has(key)) query.set(key, '1');
+    startButton.disabled = true;
+    startButton.textContent = kind === 'mock' ? '开始模考' : kind === 'timed' ? '开始限时训练' : '开始练习';
+    preview.classList.remove('gre-field-error');
+    try {
+      if (!isGreMode(mode)) throw new Error('请选择练习范围。');
+      if (kind === 'free') {
+        const count = questionQueue(bank.questions, attemptMap, mode, query).length;
+        if (!count) throw new Error(grouped.checked ? '没有符合条件的完整题组，请调整筛选或题数上限。' : '当前范围没有可练习题目。');
+        startButton.textContent = `开始练习（${count} 题）`;
+        preview.textContent = grouped.checked ? '只选全组都符合筛选的题，组内保留原序，题数上限不会拆组。' : '逐题提交，即时查看答案和解析。';
+      } else {
+        query.set('kind', kind);
+        const plan = buildExamPlan(bank.questions, attemptMap, mode, query);
+        const count = plan.sections.reduce((total, section) => total + section.ids.length, 0);
+        const minutes = plan.sections.reduce((total, section) => total + section.seconds, 0) / 60;
+        if (kind === 'mock') {
+          showSections(plan.sections);
+          startButton.textContent = plan.shortened ? '开始缩短版模考' : '开始完整模考';
+        }
+        const label = kind === 'timed' ? '整组抽题' : plan.shortened ? '缩短版 · 5 节' : '固定组卷 · 5 节';
+        preview.textContent = `${label} · 共 ${count} 题 / ${minutes} 分钟。节内可改答，交卷后锁定，倒计时不暂停。`;
+      }
+      startButton.disabled = false;
+      return `gre/practice/${bank.bank_id}/${mode}${query.size ? `?${query}` : ''}`;
+    } catch (cause) {
+      if (kind === 'mock') showSections();
+      preview.classList.add('gre-field-error');
+      preview.textContent = errorMessage(cause);
+      return null;
+    }
   }
   startForm.addEventListener('change', updateStartButton);
+  startForm.addEventListener('input', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === 'number') updateStartButton();
+  });
+  if (openMock) element<HTMLInputElement>(startForm, '[name="kind"][value="mock"]').checked = true;
   updateStartButton();
   startForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    const { mode, query, count } = startOptions();
-    if (!count) return;
-    const suffix = query.size ? `?${query}` : '';
-    confirmStart(`gre/practice/${bank.bank_id}/${mode}${suffix}`);
+    const route = updateStartButton();
+    if (route) confirmStart(route);
   });
 
   view.querySelector('#gre-practice-wrong')?.addEventListener('click', () => confirmStart(`gre/practice/${bank.bank_id}/wrong`));
@@ -790,7 +935,7 @@ export async function mountGre(view: HTMLElement, route: string, { accountId, na
     const bank = await context.store.bank(bankId);
     if (signal.aborted) return;
     if (!bank) throw new Error('此浏览器没有该账号的题库。');
-    if (bankMatch) return bankPage(view, { ...context, bank });
+    if (bankMatch) return bankPage(view, { ...context, bank }, params.get('kind') === 'mock');
     const mode = practiceMatch?.[2];
     if (!mode || !isGreMode(mode)) throw new Error('未知的练习方式。');
     const { mountPractice } = await import('./practice/page.ts');
