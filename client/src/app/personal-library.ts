@@ -4,6 +4,7 @@ import { deckLearnedCount, wordForPractice } from '../vocabulary/study.ts';
 import { accountAction, accountList, matchesSearch } from './account-list.ts';
 import { downloadBlob } from '../dom.ts';
 import { errorMessage } from '../../../shared/validation.ts';
+import { BANK_CATEGORIES, bankCategory } from '../../../shared/gre-bank.ts';
 import { BUILTIN_ID } from '../../../shared/study-snapshot.ts';
 
 function libraryRow(title: string, detail: string, actions: HTMLButtonElement[]) {
@@ -89,14 +90,14 @@ export async function renderPersonalBanks(list: HTMLElement, status: HTMLElement
     if (!list.isConnected) return;
     status.textContent = '';
     if (!entries.length) {
-      list.innerHTML = '<p class="page-subtitle">还没有题库，可导入 PDF、ZIP 或添加原创演示题。</p><a class="outline-button" href="#gre">前往 GRE 刷题</a>';
+      list.innerHTML = '<p class="page-subtitle">还没有题库，可导入 PDF、ZIP 或添加原创演示题。</p><a class="outline-button" href="#exams">前往刷题中心</a>';
       return;
     }
     const refresh = accountList(list, entries, {
-      placeholder: '搜索题库名称', filterLabel: '练习状态',
-      filters: { all: '全部题库', active: '进行中', wrong: '有错题', new: '尚未作答' },
-      matches: ({ bank, active, wrong, practiced }, query, filter) => matchesSearch(query, bank.title) &&
-        (filter === 'all' || (filter === 'active' && !!active) || (filter === 'wrong' && wrong > 0) || (filter === 'new' && !practiced)),
+      placeholder: '搜索题库名称或考试', filterLabel: '考试板块或练习状态',
+      filters: { all: '全部题库', ...BANK_CATEGORIES, active: '进行中', wrong: '有错题', new: '尚未作答' },
+      matches: ({ bank, active, wrong, practiced }, query, filter) => matchesSearch(query, bank.title, BANK_CATEGORIES[bankCategory(bank.category)]) &&
+        (filter === 'all' || filter === bankCategory(bank.category) || (filter === 'active' && !!active) || (filter === 'wrong' && wrong > 0) || (filter === 'new' && !practiced)),
       empty: '还没有题库，可导入 PDF、ZIP 或从公共资料库添加。',
       row(entry) {
         const { bank, active, practiced, wrong } = entry;
@@ -120,7 +121,7 @@ export async function renderPersonalBanks(list: HTMLElement, status: HTMLElement
           entries.splice(entries.indexOf(entry), 1);
           refresh();
         }));
-        return libraryRow(bank.title, `${bank.questions.length} 道题 · 已练 ${practiced} 题 · ${wrong} 题待重练`, actions);
+        return libraryRow(bank.title, `${BANK_CATEGORIES[bankCategory(bank.category)]} · ${bank.questions.length} 道题 · 已练 ${practiced} 题 · ${wrong} 题待重练`, actions);
       },
     });
   } catch (error) {

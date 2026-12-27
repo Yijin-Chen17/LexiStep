@@ -15,7 +15,7 @@ import { dailyQuizRound, openDailyQuiz, settleQuiz } from '../vocabulary/quiz.ts
 import { activitySummary, renderWeek, showActivityCalendar } from './activity.ts';
 import { renderPersonalBanks, renderPersonalWords } from './personal-library.ts';
 import { setupVocabularyImport } from './vocabulary-import.ts';
-import { greRouteInfo } from '../gre/routes.ts';
+import { greRouteInfo, hubCategory } from '../gre/routes.ts';
 import { sha256Hex } from '../gre/crypto.ts';
 import { evaluateCheckin, recordGreDaily, recordSpeaking, renderCheckinHistory, showCheckinModal } from './checkin.ts';
 import { attachPronunciation, canPronounce, preloadPronunciation, stopPronunciation } from './pronunciation.ts';
@@ -332,7 +332,7 @@ function updatePage(focusAnswer = false) {
   greMount = undefined;
   greRoute = gre ? route : '';
   const localPage = hasKey(pageNames, route) ? route : 'home';
-  const page = gre ? 'gre' : localPage;
+  const page = gre ? 'exams' : localPage;
   const moveFocus = !!currentPage && page !== currentPage;
   if (gre || page !== currentPage) window.scrollTo(0, 0);
   if (moveFocus) stopPronunciation();
@@ -355,17 +355,17 @@ function updatePage(focusAnswer = false) {
   if (snapshot.plan) prepareStudyProgress();
   const title = gre ? gre.title : setup ? '初始学习设置' : page === 'practice' && snapshot.practiceKind === 'review' ? '复习' : pageNames[localPage];
   element(document, '#page-name').textContent = title;
-  document.title = `LexiStep · ${title}`;
-  updateNavigation(route, setup || unavailable ? 'words' : page, !!snapshot.plan && deck !== unavailableDeck, focused);
+  document.title = `LexiStep · ${gre ? '刷题中心 · ' : ''}${title}`;
+  updateNavigation(route, setup || unavailable ? 'words' : gre?.navPage ?? page, !!snapshot.plan && deck !== unavailableDeck, focused);
   element(document, '#sidebar-deck').hidden = !inside || setup || unavailable;
   element(document, '#mobile-import').hidden = !inside || setup || unavailable || practice;
   updateFullscreen();
   visibleDate = dailyProgress(snapshot).date;
   if (unavailable) {
-    view.innerHTML = `<div class="loading" role="alert"><p>暂时无法读取内置词库。原有学习记录已保留，可以先使用其他单词本或练习 GRE。</p>
+    view.innerHTML = `<div class="loading" role="alert"><p>暂时无法读取内置词库。原有学习记录已保留，可以先使用其他单词本或进入刷题中心。</p>
       <button class="outline-button" type="button" id="retry-load">重新加载词库</button>
       <a class="outline-button" href="#my-words">我的单词本</a>
-      <a class="outline-button" href="#gre">GRE 刷题</a></div>`;
+      <a class="outline-button" href="#exams">刷题中心</a></div>`;
     const retry = element<HTMLButtonElement>(view, '#retry-load');
     retry.onclick = async () => {
       retry.disabled = true;
@@ -398,7 +398,7 @@ function updatePage(focusAnswer = false) {
   }
   if (gre) {
     const { signal } = greMount = new AbortController();
-    view.innerHTML = '<p class="loading" role="status">正在打开 GRE 刷题…</p>';
+    view.innerHTML = '<p class="loading" role="status">正在打开刷题中心…</p>';
     void import('../gre/page.ts').then(({ mountGre }) => {
       signal.throwIfAborted();
       return mountGre(view, route, {
@@ -429,7 +429,7 @@ function updatePage(focusAnswer = false) {
       });
     }).catch((error) => {
       if (signal.aborted) return;
-      view.innerHTML = '<div class="loading" role="alert"><p></p><a class="outline-button" href="#gre">返回 GRE 题库</a></div>';
+      view.innerHTML = '<div class="loading" role="alert"><p></p><a class="outline-button" href="#exams">返回刷题中心</a></div>';
       element(view, 'p').textContent = errorMessage(error);
     });
     return;
@@ -584,7 +584,7 @@ function renderHome() {
         <dl>
           <div><dt>新学单词</dt><dd>${day.normal}</dd></div>
           <div><dt>复习单词</dt><dd>${day.review}</dd></div>
-          <div><dt>GRE 作答</dt><dd>${gre.answered}</dd></div>
+          <div><dt>已答题目</dt><dd>${gre.answered}</dd></div>
         </dl>
       </section>
     </header>
@@ -596,8 +596,8 @@ function renderHome() {
       </section>
       <section class="module-entry module-entry-gre" aria-labelledby="gre-title">
         <span class="module-icon">${icon('practice')}</span>
-        <div><h2 id="gre-title">GRE 刷题</h2><p>今日作答 ${gre.answered} / ${greGoal} 题 · ${practice}</p></div>
-        <div class="module-actions"><a class="outline-button" href="#gre">进入刷题${icon('arrow-right')}</a></div>
+        <div><h2 id="gre-title">刷题中心</h2><p>GRE · 雅思 IELTS<br>今日作答 ${gre.answered} / ${greGoal} 题 · ${practice}</p></div>
+        <div class="module-actions"><a class="outline-button" href="#exams">进入刷题${icon('arrow-right')}</a></div>
       </section>
       <section class="module-entry module-entry-speaking" aria-labelledby="speaking-title">
         <span class="module-icon">${icon('mic')}</span>
@@ -1708,7 +1708,7 @@ window.addEventListener('hashchange', () => { activeRoute = location.hash.slice(
 
 function refreshDailyView() {
   if (!initialized || composing || document.querySelector('dialog[open]')) return;
-  const greHub = activeRoute === 'gre';
+  const greHub = !!hubCategory(activeRoute);
   const wordsDailyPage = snapshot.plan && ['words', 'practice', 'quiz', 'review', 'vocabulary'].includes(currentPage);
   if ((!greHub && !wordsDailyPage && currentPage !== 'home') || dailyProgress(snapshot).date === visibleDate) return;
   if (greHub) greMount?.abort();
@@ -1728,7 +1728,7 @@ window.addEventListener('storage', (event) => {
     lastSaved = raw;
     activateDeck(snapshot.activeDeck);
     updateStorageNotice();
-    if (activeRoute === 'gre') greMount?.abort();
+    if (hubCategory(activeRoute)) greMount?.abort();
     updatePage();
     announce('已同步另一窗口保存的进度。');
   } catch {
@@ -1774,13 +1774,13 @@ async function syncGreInBackground(accountId: string) {
     const [{ syncGreAccount }, { greStorage }] = await Promise.all([import('../gre/sync.ts'), import('../gre/storage.ts')]);
     await syncGreAccount(accountId, greStorage(accountId));
     if (activeRoute === 'my-banks') await renderPersonalLibrary('my-banks');
-    if (activeRoute === 'gre' && !document.querySelector('dialog[open]')) {
+    if (hubCategory(activeRoute) && !document.querySelector('dialog[open]')) {
       greMount?.abort();
       updatePage();
     }
   } catch (error) {
     const status = view.querySelector('#gre-sync-status, #personal-status');
-    if (status && activeRoute !== 'my-words') status.textContent = `GRE 同步未完成。${errorMessage(error)}`;
+    if (status && activeRoute !== 'my-words') status.textContent = `题库同步未完成。${errorMessage(error)}`;
   }
 }
 

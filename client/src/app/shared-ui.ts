@@ -1,3 +1,5 @@
+import { categoryOptions } from '../gre/routes.ts';
+import { BANK_CATEGORIES, bankCategory, type BankCategory } from '../../../shared/gre-bank.ts';
 import { readBundle } from '../gre/bundle.ts';
 import { greStorage } from '../gre/storage.ts';
 import { pushGreBank } from '../gre/sync.ts';
@@ -11,6 +13,7 @@ interface Book {
   kind: 'vocabulary' | 'questions';
   sourceId: string | null;
   itemCount: number | null;
+  category?: BankCategory | null;
   created: number;
 }
 
@@ -27,7 +30,9 @@ interface SharedOptions {
 export function matchesBook(book: Book, query: string, filter: string, added: boolean) {
   if ((filter === 'added' && !added) || (filter === 'available' && added)) return false;
   if ((filter === 'vocabulary' || filter === 'questions') && book.kind !== filter) return false;
-  return matchesSearch(query, book.name);
+  const category = book.kind === 'questions' ? bankCategory(book.category) : null;
+  if (Object.hasOwn(BANK_CATEGORIES, filter) && filter !== category) return false;
+  return matchesSearch(query, book.name, category && BANK_CATEGORIES[category]);
 }
 
 async function request(path: string, body?: object) {
@@ -62,6 +67,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
         <label>名称<input type="text" name="name" maxlength="200" required></label>
         <label>文件<input name="file" type="file" accept=".csv,text/csv" required></label>
         <div id="shared-pdf-options" class="shared-pdf-options" hidden>
+          <label>考试板块<select name="category">${categoryOptions()}</select></label>
           <label class="gre-auto-scan"><input type="checkbox" name="autoScan" checked>打开后识别整份 PDF 的题目和答案</label>
           <details><summary>另选配套答案 PDF</summary><label>答案 PDF<input type="file" name="answerFile" accept=".pdf,application/pdf"></label></details>
         </div>
@@ -115,6 +121,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
       const added = (book: Book) => !!book.sourceId && (book.kind === 'vocabulary' ? words : banks).has(book.sourceId);
       const filters: Record<string, string> = { all: '全部资料' };
       if (!kind) Object.assign(filters, { vocabulary: '单词本', questions: '题库' });
+      if (kind !== 'vocabulary') Object.assign(filters, BANK_CATEGORIES);
       Object.assign(filters, { added: '已添加', available: '未添加' });
 
       async function addBook(book: Book) {
@@ -143,7 +150,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
           try {
             await pushGreBank(user?.id, store, bank);
           } catch {
-            throw new Error('题库已添加到本机，云端同步未完成。可在 GRE 刷题页重新同步。');
+            throw new Error('题库已添加到本机，云端同步未完成。可在刷题中心重新同步。');
           }
         }
         if (current()) navigate('my-banks');
@@ -161,7 +168,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
           name.textContent = book.name;
           const detail = document.createElement('p');
           const count = book.itemCount ? `${book.itemCount} ${isWords ? '个可练习词' : '道题'}` : '';
-          detail.textContent = [isWords ? '单词本' : '题库', count, new Date(book.created).toLocaleDateString('zh-CN')].filter(Boolean).join(' · ');
+          detail.textContent = [isWords ? '单词本' : BANK_CATEGORIES[bankCategory(book.category)] + '题库', count, new Date(book.created).toLocaleDateString('zh-CN')].filter(Boolean).join(' · ');
           if (added(book)) {
             const badge = document.createElement('span');
             badge.className = 'added';
@@ -282,7 +289,7 @@ export function renderShared(content: HTMLElement, options: SharedOptions) {
         const { createPdfDraft } = await import('../gre/page.ts');
         if (!current()) return;
         const created = await createPdfDraft({
-          store, file, title, target: 'shared', autoScan: data.has('autoScan'),
+          store, file, title, target: 'shared', category: bankCategory(data.get('category')), autoScan: data.has('autoScan'),
           answerFile: answerInput instanceof File ? answerInput : null,
         });
         if (current()) navigate(`gre/draft/${created.id}`);

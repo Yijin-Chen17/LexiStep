@@ -8,7 +8,7 @@ const options = (...labels: string[]) => labels.map((text, index) => ({ id: `opt
 export const sampleBank: GreBank = {
   schema_version: BANK_VERSION,
   bank_id: 'lexistep-gre-demo',
-  title: 'GRE 刷题演示',
+  title: 'GRE 综合演示',
   assets: [], documents: [],
   materials: [{ id: 'library', title: 'Reading passage', content: content('A public library replaced its annual reading competition with weekly discussion groups. The number of participants fell at first, but attendance at the groups became more consistent over the semester.'), source: [] }],
   questions: [

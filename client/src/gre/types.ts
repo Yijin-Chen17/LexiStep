@@ -1,4 +1,4 @@
-import type { BankDocument, QuestionType, SourceLocation, SourceRegion, Subject } from '../../../shared/gre-bank.ts';
+import type { BankCategory, BankDocument, QuestionType, SourceLocation, SourceRegion, Subject } from '../../../shared/gre-bank.ts';
 import type { GreStorage } from './storage.ts';
 
 export interface GreCheckinInfo {
@@ -60,6 +60,7 @@ export interface DraftQuestion {
 }
 
 export interface GreDraft {
+  category?: BankCategory;
   id: string;
   title: string;
   documents: DraftDocument[];

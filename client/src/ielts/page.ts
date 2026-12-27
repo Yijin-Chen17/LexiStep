@@ -1,4 +1,6 @@
 import '../../styles/speaking.css';
+import { bindReader } from './reader.ts';
+import { examNavigation } from '../gre/routes.ts';
 import { element, downloadBlob } from '../dom.ts';
 import { answerOutcome, audioExtension, clock, parts, prompts, timing } from './speaking.ts';
 import type { Prompt } from './speaking.ts';
@@ -23,6 +25,7 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
   view.innerHTML = `<div class="hub-page speaking">
     <header class="sp-head"><div><p>IELTS · SPEAKING</p><h1>雅思口语</h1></div>
       <a class="outline-button" href="#home" id="sp-progress"></a></header>
+    ${examNavigation('speaking')}
     <div class="sp-parts" role="group" aria-label="练习部分">
       ${parts.map((part, i) => `<button type="button"><b>Part ${i + 1}</b> ${part.name}</button>`).join('')}
     </div>
@@ -85,40 +88,8 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
   let mic: AbortController | undefined;
   let stopRecording: (() => void) | undefined;
   let elapsed = 0;
-  let utterance: SpeechSynthesisUtterance | undefined;
-
-  function stopReading() {
-    if (!utterance) return;
-    utterance = undefined;
-    window.speechSynthesis.cancel();
-    listen.textContent = '听题';
-  }
-  if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
-    const synth = window.speechSynthesis;
-    const localVoice = () => synth.getVoices().find(v => v.localService && /^en([-_]|$)/i.test(v.lang));
-    const checkVoices = () => { listen.hidden = !localVoice(); };
-    synth.addEventListener('voiceschanged', checkVoices, { signal });
-    checkVoices();
-    listen.onclick = () => {
-      if (utterance) return stopReading();
-      const voice = localVoice();
-      if (!voice || !current.question) return;
-      list.querySelectorAll('audio').forEach(audio => audio.pause());
-      const reading = new SpeechSynthesisUtterance(current.question);
-      reading.voice = voice;
-      reading.lang = voice.lang;
-      const finishReading = (event: Event) => {
-        if (reading !== utterance) return;
-        utterance = undefined;
-        listen.textContent = '听题';
-        if (event.type === 'error') message.textContent = '本地英文朗读不可用，请检查系统语音设置。仍可直接作答。';
-      };
-      reading.onend = reading.onerror = finishReading;
-      utterance = reading;
-      listen.textContent = '停止';
-      synth.speak(reading);
-    };
-  }
+  const stopReading = bindReader(listen, message, signal, () => current.question,
+    () => list.querySelectorAll('audio').forEach(audio => audio.pause()));
 
   function daily() {
     const count = ctx.completed();

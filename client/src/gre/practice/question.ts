@@ -1,5 +1,6 @@
 import { COMPARISON_LABELS, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import type { BankContent, BankMaterial, BankQuestion, GreBank, SourceLocation } from '../../../../shared/gre-bank.ts';
+import { bindReader } from '../../ielts/reader.ts';
 import { element } from '../../dom.ts';
 import type { GreScreenContext, GreFeedback } from '../types.ts';
 
@@ -90,7 +91,24 @@ export async function questionPanel(
       const heading = document.createElement('h2');
       heading.textContent = material.title;
       block.append(heading);
-      appendContent(block, material.content, urls);
+      if (bank.category === 'ielts-listening' && material.content.text) {
+        const play = document.createElement('button');
+        play.type = 'button';
+        play.className = 'outline-button';
+        play.textContent = '播放听力';
+        const hint = document.createElement('p');
+        hint.className = 'gre-help';
+        const fallback = document.createElement('p');
+        fallback.className = 'gre-help';
+        fallback.textContent = '未检测到本机英文语音，可安装英文语音或展开原文练习。';
+        hint.setAttribute('role', 'status');
+        const transcript = document.createElement('details');
+        transcript.innerHTML = '<summary>查看听力原文</summary>';
+        appendContent(transcript, { text: material.content.text, asset_ids: [] }, urls);
+        block.append(play, fallback, hint, transcript);
+        bindReader(play, hint, signal, () => material.content.text!);
+        appendContent(block, { asset_ids: material.content.asset_ids }, urls);
+      } else appendContent(block, material.content, urls);
       element(view, '.gre-stimulus').append(block);
     }
     appendContent(element(view, '.gre-prompt'), question.prompt, urls);

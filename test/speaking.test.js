@@ -5,7 +5,34 @@ import { activitySummary } from '../client/src/app/activity.ts';
 import { evaluateCheckin, recordSpeaking } from '../client/src/app/checkin.ts';
 import { guestImport } from '../client/src/app/account-progress.ts';
 import { answerOutcome, audioExtension, clock, parts, prompts, timing } from '../client/src/ielts/speaking.ts';
+import { bindReader } from '../client/src/ielts/reader.ts';
 import { startRecording } from '../client/src/ielts/recorder.ts';
+
+test('IELTS reader waits for a local English voice and cancels speech on navigation', t => {
+  const voices = [{ lang: 'en-US', localService: false }, { lang: 'zh-CN', localService: true }];
+  let playing;
+  const synth = Object.assign(new EventTarget(), {
+    getVoices: () => voices, speak: utterance => { playing = utterance; }, cancel: () => { playing = undefined; },
+  });
+  globalThis.window = {
+    speechSynthesis: synth,
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+  };
+  t.after(() => { delete globalThis.window; });
+  const controller = new AbortController();
+  const button = { textContent: '播放听力' };
+  bindReader(button, {}, controller.signal, () => 'A short announcement.');
+  assert.equal(button.hidden, true);
+  voices.push({ lang: 'en-GB', localService: true });
+  synth.dispatchEvent(new Event('voiceschanged'));
+  assert.equal(button.hidden, false);
+  button.onclick();
+  assert.equal(playing.lang, 'en-GB');
+  assert.equal(playing.text, 'A short announcement.');
+  controller.abort();
+  assert.equal(playing, undefined);
+  assert.equal(button.textContent, '播放听力');
+});
 
 test('each topic supports all three parts and has a cue card', () => {
   const topics = new Set(prompts.map(p => p.topic));

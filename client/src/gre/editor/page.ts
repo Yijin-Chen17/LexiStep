@@ -1,4 +1,5 @@
-import { QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
+import { categoryRoutes } from '../routes.ts';
+import { BANK_CATEGORIES, QUESTION_TYPES, bankCategory, supportsQuestion } from '../../../../shared/gre-bank.ts';
 import { writeBundle } from '../bundle.ts';
 import { randomGreId } from '../crypto.ts';
 import { pushGreBank, pushGreProgress } from '../sync.ts';
@@ -46,8 +47,11 @@ function encodeBlobBase64(blob: Blob): Promise<string> {
 
 export async function mountEditor(view: HTMLElement, { store, draft, navigate, signal, accountId }: GreScreenContext & { draft: GreDraft }) {
   const isShared = draft.target === 'shared';
+  const category = bankCategory(draft.category);
+  const subjects = category === 'gre' ? '<option value="verbal">Verbal</option><option value="quant">Quant</option>'
+    : `<option value="verbal">${BANK_CATEGORIES[category]}</option>`;
   view.innerHTML = `<section class="gre-page gre-editor">
-    <div class="page-intro"><div><h1>校对 PDF 题目</h1><p class="page-subtitle" id="gre-draft-title"></p></div><a class="outline-button" href="#${isShared ? 'admin-books' : 'gre'}">${isShared ? '返回公共资料管理' : '返回题库'}</a></div>
+    <div class="page-intro"><div><h1>校对 PDF 题目</h1><p class="page-subtitle" id="gre-draft-title"></p></div><a class="outline-button" href="#${isShared ? 'admin-books' : categoryRoutes[category]}">${isShared ? '返回公共资料管理' : '返回题库'}</a></div>
     <div class="gre-editor-layout">
       <section class="gre-pdf-pane" aria-label="PDF 原页">
         <div class="gre-pager">
@@ -67,7 +71,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
             </select></label><label>栏数 <select id="gre-columns"><option value="1">单栏</option><option value="2">双栏</option></select></label>
             <button type="button" class="outline-button" id="gre-suggest">建议本页题框</button></div>
             <div class="gre-toolbar"><label>新题章节 <input type="text" id="gre-default-group" maxlength="120" value="Set 1"></label>
-              <label>科目 <select id="gre-default-subject"><option value="verbal">Verbal</option><option value="quant">Quant</option></select></label></div>
+              <label>科目 <select id="gre-default-subject">${subjects}</select></label></div>
             <div class="gre-toolbar"><label>起始页 <input type="number" id="gre-range-start" min="1" step="1" value="1"></label>
               <label>结束页 <input type="number" id="gre-range-end" min="1" step="1" value="1"></label>
               <button type="button" class="primary-button" id="gre-scan-mixed">识别题目和答案</button>
@@ -141,7 +145,7 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
   let activeOperation: AbortController | undefined;
   let saveQueue = Promise.resolve();
   let latestSaveError: unknown;
-  $('#gre-draft-title').textContent = draft.title;
+  $('#gre-draft-title').textContent = `${BANK_CATEGORIES[category]} · ${draft.title}`;
   const current = () => draft.questions.find((item) => item.id === selected) ?? draft.materials.find((item) => item.id === selected);
   const currentDocument = () => {
     const document = draft.documents.find((doc) => doc.id === docSelect.value);
@@ -317,8 +321,8 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       <label>原选项标签 <input name="labels" placeholder="A,B,C,D,E" maxlength="60"></label>
       ${item.type === 'text_completion' ? '<label>每空选项（用 | 分隔）<input name="blanks" placeholder="A,B,C | D,E,F"></label>' : ''}
       <div class="gre-toolbar"><label>原题号 <input name="number" maxlength="80"></label><label>章节 <input name="group" maxlength="120"></label></div>
-      <div class="gre-toolbar"><label>科目 <select name="section"><option value="verbal">Verbal</option><option value="quant">Quant</option></select></label>
-      <label>题型 <select name="type">${Object.entries(QUESTION_TYPES).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}<option value="unsupported">暂不支持</option></select></label></div>
+      <div class="gre-toolbar"><label>科目 <select name="section">${subjects}</select></label>
+      <label>题型 <select name="type">${Object.entries(QUESTION_TYPES).filter(([type]) => supportsQuestion(category, type)).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}<option value="unsupported">暂不支持</option></select></label></div>
       ${item.type === 'multiple_choice' ? '<div class="gre-toolbar"><label>最少选择 <input name="min" type="number" min="1" max="12"></label><label>最多选择 <input name="max" type="number" min="1" max="12"></label></div>' : ''}
       <label>答案依据 <textarea name="evidence" maxlength="1500" rows="2" placeholder="记录书册或答案核对依据"></textarea></label>
       <div class="gre-actions"><button type="button" class="outline-button" id="gre-mark-answer">把当前页标为答案来源</button>

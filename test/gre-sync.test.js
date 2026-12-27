@@ -173,6 +173,7 @@ test('replacing questions uploads the revised bundle before discarding the stale
     progressForUpload: async () => ({ session: null, attempts: [], reset: { token: 'replace', replaceBank: true } }),
     bank: async () => sampleBank,
     assetsForBank: async () => new Map(),
+    confirmCategory: async () => {},
     confirmReset: async (id, token) => calls.push([id, token]),
   };
   t.mock.method(globalThis, 'fetch', async url => {

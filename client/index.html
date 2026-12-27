@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f2f0eb">
-  <meta name="description" content="LexiStep 背单词、GRE 刷题与雅思口语练习">
+  <meta name="description" content="LexiStep 背单词、GRE 与雅思专项练习">
   <title>LexiStep · 首页</title>
   <script>
     let themePreference;
@@ -103,8 +103,21 @@
                 </div>
               </div>
             </div>
-            <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-practice"/></svg>GRE 刷题</a>
-            <a class="nav-link" data-page="speaking" href="#speaking"><svg aria-hidden="true"><use href="#i-mic"/></svg>雅思口语</a>
+            <div class="nav-group">
+              <div class="nav-parent">
+                <a class="nav-link" data-page="exams" href="#exams"><svg aria-hidden="true"><use href="#i-practice"/></svg>刷题中心</a>
+                <button class="nav-toggle" type="button" aria-label="刷题中心子菜单" aria-controls="exam-nav" aria-expanded="false"><svg aria-hidden="true"><use href="#i-chevron"/></svg></button>
+              </div>
+              <div id="exam-nav" class="nav-panel" inert>
+                <div class="subnav">
+                  <a class="nav-link" data-page="gre" href="#gre"><svg aria-hidden="true"><use href="#i-shelf"/></svg>GRE 题库</a>
+                  <a class="nav-link" data-page="ielts-reading" href="#ielts"><svg aria-hidden="true"><use href="#i-book"/></svg>雅思阅读</a>
+                  <a class="nav-link" data-page="ielts-listening" href="#ielts/listening"><svg aria-hidden="true"><use href="#i-volume"/></svg>雅思听力</a>
+                  <a class="nav-link" data-page="ielts-writing" href="#ielts/writing"><svg aria-hidden="true"><use href="#i-quiz"/></svg>雅思写作</a>
+                  <a class="nav-link" data-page="speaking" href="#speaking"><svg aria-hidden="true"><use href="#i-mic"/></svg>雅思口语</a>
+                </div>
+              </div>
+            </div>
           </div>
           <div class="nav-libraries">
             <div class="nav-group" id="my-library-nav">

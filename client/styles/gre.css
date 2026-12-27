@@ -147,6 +147,9 @@
 .gre-stimulus, .gre-prompt, .gre-explanation { display: grid; gap: 10px; }
 .gre-stimulus:empty { display: none; }
 .gre-material-block, .gre-prompt-block { display: grid; gap: 10px; }
+.gre-material-block button:not([hidden]) + .gre-help, .gre-material-block .gre-help:empty { display: none; }
+.gre-material-block summary { cursor: pointer; color: var(--accent); font-size: .9rem; }
+.gre-material-block details[open] summary { margin-bottom: 12px; }
 .gre-material-block + .gre-material-block { padding-top: 16px; border-top: 1px solid var(--quiet-line); }
 .gre-stimulus:not(:empty) + .gre-prompt-block { padding-top: 16px; border-top: 1px solid var(--quiet-line); }
 .gre-material-block h2, .gre-prompt-block h2 { color: var(--muted); font-size: .88rem; font-weight: 600; }
@@ -276,4 +279,26 @@
   .gre-stat-grid { gap: 8px; margin-bottom: 16px; }
   .gre-stat-card { padding: 11px 12px; }
   .gre-stat-card strong { font-size: 1.07rem; }
+}
+
+.exam-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 18px 0;
+}
+.exam-navigation nav { display: flex; align-items: center; gap: 4px; }
+.exam-navigation a {
+  display: grid; place-items: center; min-height: 40px; padding: 0 clamp(10px, 1.5vw, 20px);
+  font-size: .9rem; border-radius: 9px; color: var(--muted);
+}
+.exam-navigation nav:first-child { background: var(--field); padding: 4px; border-radius: 12px; }
+.exam-navigation nav:first-child a { min-width: 100px; font-weight: 650; }
+.exam-navigation nav:first-child [aria-current] { background: var(--surface); box-shadow: var(--shadow); color: var(--accent); }
+.exam-navigation nav + nav [aria-current] { color: var(--accent); background: var(--accent-wash); font-weight: 650; }
+.exam-navigation a:hover { color: var(--accent); }
+@media (max-width: 600px) {
+  .exam-navigation nav { width: 100%; }
+  .exam-navigation a { flex: 1; padding: 0 4px; }
 }

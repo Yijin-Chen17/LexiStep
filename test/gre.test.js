@@ -3,7 +3,9 @@ import { matchingQuestions, questionQueue, questionSearchText } from '../client/
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
-import { gradeQuestion, validateBank } from '../shared/gre-bank.ts';
+import { listeningBank, readingBank } from '../client/src/ielts/banks.ts';
+import { categoryRoutes, greRouteInfo, hubCategory } from '../client/src/gre/routes.ts';
+import { bankCategory, gradeQuestion, validateBank } from '../shared/gre-bank.ts';
 import { readBundle, writeBundle } from '../client/src/gre/bundle.ts';
 import { applyAnswerTable, draftQuestionIssues, makeQuestion, publishDraft } from '../client/src/gre/editor/draft.ts';
 import { parseAnswerTable, suggestQuestionBoxes } from '../client/src/gre/importer/extract.ts';
@@ -13,6 +15,24 @@ import { makeZip, readZip } from '../client/src/gre/zip.ts';
 import { createStaticHandler } from '../server/static.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2QAAAAASUVORK5CYII=', 'base64');
+
+test('exam routes and ZIP round trips preserve IELTS sections and default legacy banks to GRE', async () => {
+  assert.equal(hubCategory('gre'), 'gre');
+  assert.equal(bankCategory(sampleBank.category), 'gre');
+  assert.equal(greRouteInfo('gre').navPage, 'gre');
+  assert.equal(greRouteInfo('gre/practice/abc/resume').back, '#gre/bank/abc');
+  assert.equal(greRouteInfo('words'), null);
+  for (const bank of [readingBank, listeningBank]) {
+    const route = categoryRoutes[bank.category];
+    assert.equal(hubCategory(route), bank.category);
+    assert.equal(greRouteInfo(route).navPage, bank.category);
+    const { bank: restored } = await readBundle(await writeBundle(bank, new Map()));
+    assert.deepEqual(restored, bank);
+    for (const question of restored.questions) assert.ok(gradeQuestion(question, question.answer));
+  }
+  assert.throws(() => validateBank({ ...sampleBank, category: 'invalid' }), /分类/);
+  assert.throws(() => validateBank({ ...sampleBank, category: 'ielts-reading' }), /题型/);
+});
 
 test('validates all four GRE formats and grades with exact answer sets', () => {
   assert.equal(validateBank(sampleBank), sampleBank);
@@ -58,6 +78,8 @@ test('exports only verified PDF questions with stable IDs, shared crops and answ
   assert.equal(seen.length, 0);
   const { bank, assets, report } = await publishDraft(draft, crop, { readyOnly: true });
   assert.equal(seen.length, 3);
+  const classified = await publishDraft({ ...draft, category: 'ielts-reading' }, async () => new Blob([png]), { readyOnly: true });
+  assert.equal(classified.bank.category, 'ielts-reading');
   assert.deepEqual(seen, [materialRegion, ...question.source]);
   assert.deepEqual(bank.questions[0].source.map(({ page }) => page), [1, 2]);
   assert.deepEqual(bank.questions[0].answer_evidence.source, [question.answerPage]);
@@ -157,7 +179,7 @@ test('static serving preserves the home and CSV without exposing backend source'
   }
   const home = await request('/');
   assert.equal(home.status, 200);
-  assert.match(home.body, /GRE 刷题/);
+  assert.match(home.body, /刷题中心/);
   assert.match(home.body, /src="[^"]+\.js"/);
   const words = await request('/gre-words1300.csv');
   assert.equal(words.status, 200);

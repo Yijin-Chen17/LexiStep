@@ -118,7 +118,7 @@ test('goals show only outstanding work and unlock once either plan is complete',
   snapshot.daily = { date: '2028-03-01', normal: 4, review: 2 };
   recordGreDaily(snapshot, attempt, midnight);
   const state = evaluateCheckin(snapshot, 10, [], midnight);
-  assert.match(state.subtitle, /新学 1 词、复习 1 词.*再答 1 道 GRE/);
+  assert.match(state.subtitle, /新学 1 词、复习 1 词.*再答 1 道题/);
   assert.equal(state.eligible, false);
   snapshot.daily.normal++;
   assert.equal(evaluateCheckin(snapshot, 0, [], midnight).vocabDone, true);

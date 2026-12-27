@@ -2,7 +2,7 @@ import { element } from '../../dom.ts';
 import { formatDuration } from '../format.ts';
 import { pushGreProgress } from '../sync.ts';
 import { errorMessage } from '../../../../shared/validation.ts';
-import { QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
+import { bankCategory, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import type { GreBank } from '../../../../shared/gre-bank.ts';
 import type { GreScreenContext, GreSession } from '../types.ts';
 import { advanceExam, essayWords, examFeedback, responseState, sectionName, selectQuestion } from './exam.ts';
@@ -36,7 +36,9 @@ export async function runExam(view: HTMLElement, session: GreSession, context: G
     void pushGreProgress(accountId, store, id).catch(() => {});
   };
 
-  function clearUrls() {
+  let panelController = new AbortController();
+  function clearPanel() {
+    panelController.abort();
     urls.forEach(url => URL.revokeObjectURL(url));
     urls.clear();
   }
@@ -171,7 +173,7 @@ export async function runExam(view: HTMLElement, session: GreSession, context: G
       clearText(pendingText);
       finished = true;
       controller.abort();
-      clearUrls();
+      clearPanel();
       remote();
       if (records.length) onGreAttempt?.(records.map(item => ({
         bankTitle: bank.title, correct: item.correct, durationMs: item.durationMs ?? 0,
@@ -257,13 +259,14 @@ export async function runExam(view: HTMLElement, session: GreSession, context: G
       busy = false;
       return advance();
     }
-    clearUrls();
+    clearPanel();
     const section = current();
     const isIssue = section.subject === 'issue';
     const qid = session.queue[session.index];
     const question = questions.get(qid)!;
     const idx = section.ids.indexOf(qid);
-    const panel = isIssue ? null : await questionPanel(context, materials, question, urls, selected[qid] ?? [], null);
+    panelController = new AbortController();
+    const panel = isIssue ? null : await questionPanel({ ...context, signal: panelController.signal }, materials, question, urls, selected[qid] ?? [], null);
     if (signal.aborted) return;
     const title = exam.kind === 'timed' ? '限时训练' : exam.shortened ? '缩短模考' : '完整模考';
     const last = idx === section.ids.length - 1;
@@ -333,7 +336,7 @@ export async function runExam(view: HTMLElement, session: GreSession, context: G
         void save();
       };
       mountQuestionTools(element(view, '#gre-tools'), {
-        quant: question.section === 'quant', note: notes[qid] ?? '',
+        quant: bankCategory(bank.category) === 'gre' && question.section === 'quant', note: notes[qid] ?? '',
         onNote(value) {
           if (!canEdit()) return;
           notes[qid] = value;
@@ -374,7 +377,7 @@ export async function runExam(view: HTMLElement, session: GreSession, context: G
   window.addEventListener('pagehide', () => { flushText(); remote(); }, { signal: controller.signal });
   signal.addEventListener('abort', () => {
     controller.abort();
-    clearUrls();
+    clearPanel();
     if (!finished) { flushText(); remote(); }
   }, { once: true });
   restoreText();

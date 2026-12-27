@@ -537,6 +537,107 @@ async function exercise() {
   });
 }
 
+async function checkExamCategories() {
+  await test('Exam hub, IELTS reading, feedback and shared daily goal', async () => {
+    await click('[data-page=exams]');
+    await wait('#gre-full-demo');
+    await click('.exam-navigation a[href="#ielts"]');
+    await wait('.exam-navigation a[href="#ielts/listening"]');
+    check(!get('#exam-nav').inert && get('[data-page=ielts-reading][aria-current=page]'), 'sidebar category missing');
+    check(!get('#gre-full-demo'), 'GRE mock shown for IELTS');
+    await click('.gre-hub a[href^="#gre/pdf"]');
+    await wait('.gre-import-form');
+    check(get('[name=category]').value === 'ielts-reading', 'wrong PDF category');
+    await click('.gre-form-page a[href="#ielts"]');
+    await click('#gre-demo');
+    await wait('#gre-start-form');
+    check(!get('[value=mock]') && !get('[value=quant]'), 'GRE settings shown for IELTS');
+    await click('#gre-start-form [type=submit]');
+    await click('.gre-choices input[value=A]');
+    await click('.gre-answer-form [type=submit]');
+    await wait('.gre-feedback .gre-correct');
+    await openPage('exams', '#gre-full-demo');
+    check(!get('#gre-banks-list article'), 'IELTS bank leaked into GRE');
+    check(get('#gre-daily-progress strong').textContent === '1', 'reading attempt missing');
+    await openPage('ielts', '#gre-banks-list article');
+    check(get('#gre-banks-list').textContent.includes('已练 1 题'), 'reading progress lost');
+    await click('.exam-navigation a[href="#ielts/listening"]');
+    await wait('#gre-demo');
+    check(!get('#gre-banks-list article'), 'reading bank leaked into listening');
+  });
+  await test('Listening transcript and timed practice, personal collection filters', async () => {
+    await click('#gre-demo');
+    await click('[name=kind][value=timed]');
+    check(!get('[name=subject]').offsetWidth, 'GRE subject visible');
+    await click('#gre-start-form [type=submit]');
+    await wait('.gre-material-block details');
+    check(!get('.gre-material-block details').open, 'transcript revealed');
+    await click('.gre-material-block summary');
+    check(get('.gre-material-block details').innerText.includes('footbridge'), 'missing transcript');
+    await click('#gre-exam-exit');
+    await wait('#gre-round-links a');
+    await openPage('my-banks', '#personal-list .account-filters');
+    input('#personal-list select', 'ielts-reading');
+    await wait('#personal-list article h3', el => el.textContent.includes('雅思阅读'));
+    check(document.querySelectorAll('#personal-list article').length === 1, 'incorrect category filter');
+    await click('#personal-list article button');
+    await wait('.gre-question-pane');
+    await click('#gre-sheet-open');
+    await click('#gre-save-exit');
+    await wait('#gre-start-form');
+    await click('.bank-tools summary');
+    await click('#gre-rename-open');
+    const online = window.fetch;
+    let blocked = false;
+    window.fetch = (url, options) => {
+      if (options?.method === 'PUT' && url.startsWith('/api/gre/bank?')) {
+        blocked = true;
+        return Promise.reject(new TypeError('offline'));
+      }
+      return online(url, options);
+    };
+    input('#gre-rename-form select', 'ielts-listening');
+    await click('#gre-rename-form [type=submit]');
+    await wait('.gre-bank-heading + .gre-actions a[href="#ielts/listening"]');
+    check(get('.gre-bank-heading').textContent.includes('已练 1 题'), 'changing category lost progress');
+    await wait('#gre-start-form', () => blocked);
+    window.fetch = online;
+  });
+  await test('Offline recategorization uploads on reconnect and follows later changes from another device', async () => {
+    const user = (await (await fetch('/api/auth/me')).json()).user;
+    const id = 'lexistep-ielts-reading-01';
+    const url = '/api/gre/bank?id=' + id + '&accountId=' + user.id;
+    const original = await (await fetch(url)).blob();
+    const category = async () => {
+      const index = await (await fetch('/api/gre/sync?accountId=' + user.id)).json();
+      return index.banks.find(b => b.bank_id === id).category;
+    };
+    check(await category() === 'ielts-reading', 'failed upload changed server category');
+    await openPage('ielts/listening', '#gre-sync');
+    await click('#gre-sync');
+    await wait('#gre-sync-status', el => el.textContent.includes('已同步'));
+    check(await category() === 'ielts-listening', 'category edit not retried');
+    const response = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/zip' }, body: original });
+    check(response.ok, 'second device update failed');
+    await openPage('ielts', '#gre-banks-heading');
+    await click('#gre-sync');
+    await wait('#gre-sync-status', el => el.textContent.includes('已同步'));
+    check(get('#gre-banks-list').textContent.includes('已练 1 题'), 'remote category was not restored with progress');
+  });
+  await test('Writing drafts and timer, switching to speaking and back', async () => {
+    await openPage('ielts/writing', '#essay-prompt');
+    input('.speaking textarea', 'One short draft.');
+    check(get('output').textContent.includes('3 / 250'), 'writing word count');
+    await click('#essay-timer');
+    check(get('#essay-timer').textContent.includes('停止'), 'timer did not start');
+    await click('.exam-navigation a[href="#speaking"]');
+    await wait('#sp-question');
+    await click('.exam-navigation a[href="#ielts/writing"]');
+    await wait('#essay-prompt');
+    check(get('.speaking textarea').value === 'One short draft.', 'lost writing draft');
+  });
+}
+
 async function checkNavigation() {
   const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
     width, height, deviceScaleFactor: 1, mobile: width <= 640,
@@ -550,7 +651,7 @@ async function checkNavigation() {
     const position = selector => get(selector).getBoundingClientRect();
     await wait('#module-nav', el => el.clientHeight === el.firstElementChild.scrollHeight && !el.inert);
     check(position('#module-nav').top >= position('[data-page=words]').bottom &&
-      position('#module-nav').bottom <= position('[data-page=gre]').top, 'word links detached from parent');
+      position('#module-nav').bottom <= position('[data-page=exams]').top, 'word links detached from parent');
     await click('[data-page=vocabulary]');
     await wait('#search');
     check(get('[data-page=vocabulary][aria-current=page]') && get('#page-section').textContent === '背单词', 'lost current page');
@@ -610,6 +711,7 @@ async function checkNavigation() {
     for (const [route, selector] of [
       ['home', '#home-calendar'], ['words', '.day-grid'], ['vocabulary', '#search'], ['review', '#list-summary'],
       ['my-banks', '#personal-list'], ['gre', '#gre-sync'], ['gre/pdf', '.gre-import-form'],
+      ['ielts', '.exam-navigation'], ['ielts/listening', '#gre-banks-list article'], ['ielts/writing', '#essay-prompt'],
       ['speaking', '#sp-size'], ['account-settings', '.settings-split'],
     ]) {
       await openPage(route, selector);
@@ -621,6 +723,7 @@ async function checkNavigation() {
 try {
   await connect();
   await exercise();
+  await checkExamCategories();
   await checkNavigation();
 } catch (error) {
   if (send) console.error(await run('document.body.innerText.slice(-700)').catch(() => ''), errors);

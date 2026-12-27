@@ -55,7 +55,7 @@ type Activity = ReturnType<typeof activitySummary>;
 type Day = ReturnType<Activity['getDay']>;
 
 function summary(day: Day) {
-  return `新学 ${day.normal} 词 · 复习 ${day.review} 词 · GRE ${day.answered} 题` + (day.speaking ? ` · 口语 ${day.speaking} 次` : '');
+  return `新学 ${day.normal} 词 · 复习 ${day.review} 词 · 刷题 ${day.answered} 题` + (day.speaking ? ` · 口语 ${day.speaking} 次` : '');
 }
 
 function dayButton(activity: Activity, day: Day, week: boolean) {

@@ -32,4 +32,9 @@ test('catalogue filters combine normalized search with category and local availa
   assert.equal(matchesBook(book, 'GRE', 'available', true), false);
   assert.equal(matchesBook(book, 'gre', 'available', false), true);
   assert.equal(matchesBook(book, '阅读', 'all', true), false);
+  assert.equal(matchesBook(book, '', 'gre', true), true);
+  assert.equal(matchesBook({ ...book, kind: 'vocabulary' }, '', 'gre', true), false);
+  const reading = { kind: 'questions', category: 'ielts-reading', name: '训练卷' };
+  assert.equal(matchesBook(reading, '雅思 训练', 'ielts-reading', false), true);
+  assert.equal(matchesBook(reading, '', 'ielts-listening', false), false);
 });

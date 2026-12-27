@@ -1,4 +1,4 @@
-import type { GreBank } from '../../../shared/gre-bank.ts';
+import { bankCategory, validateBank, type BankCategory, type GreBank } from '../../../shared/gre-bank.ts';
 import type { GreAttempt, GreDraft, GreFeedback, GreSession } from './types.ts';
 import { withArchive } from './practice/archive.ts';
 import { randomGreId } from './crypto.ts';
@@ -24,7 +24,7 @@ function openDatabase() {
     request.onupgradeneeded = () => {
       for (const name of STORES) request.result.createObjectStore(name);
     };
-    request.onblocked = () => reject(new Error('另一个窗口正在使用旧版 GRE 数据库，请刷新后重试。'));
+    request.onblocked = () => reject(new Error('另一个窗口正在使用旧版题库数据库，请刷新后重试。'));
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       request.result.onversionchange = () => { request.result.close(); database = null; };
@@ -310,6 +310,7 @@ export async function bankStats(store: GreStorage, banks: readonly GreBank[]) {
 export function greStorage(accountId?: string) {
   const key = (...parts: IDBValidKey[]) => scopeKey(accountId, ...parts);
   // Metadata lives outside both session key ranges, in the same transaction as the reset.
+  const categoryKey = (id: string) => ['pending-category', accountId ?? '', id];
   const resetKey = (id: string) => ['progress-reset', accountId ?? '', id];
   const resetFor = (sessions: IDBObjectStore, id: string) =>
     result<ProgressReset | undefined>(sessions.get(resetKey(id)));
@@ -326,16 +327,30 @@ export function greStorage(accountId?: string) {
       assets.delete(range(id));
       sessions.delete(key(id));
       sessions.delete(resetKey(id));
+      sessions.delete(categoryKey(id));
       attempts.delete(range(id));
     }),
-    renameBank: (id: string, title: string) => transaction(['banks'], 'readwrite', async ({ banks }) => {
+    updateBankInfo: (id: string, title: string, category: BankCategory) => transaction(['banks', 'sessions'], 'readwrite', async ({ banks, sessions }) => {
       const trimmed = title.trim();
       if (!trimmed || trimmed.length > 200) throw new Error('题库名称需为 1–200 个字符。');
       const current = await result<GreBank | undefined>(banks.get(key(id)));
       if (!current) throw new Error('题库不存在。');
-      const updated = { ...current, title: trimmed };
+      const updated = validateBank({ ...current, title: trimmed, category });
+      if (accountId && bankCategory(current.category) !== category) sessions.put(category, categoryKey(id));
       banks.put(updated, key(id));
       return updated;
+    }),
+    confirmCategory: (bank: GreBank) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
+      const pending = categoryKey(bank.bank_id);
+      if (await result(sessions.get(pending)) === bankCategory(bank.category)) sessions.delete(pending);
+    }),
+    // A pending local edit wins until its ZIP has reached the server. Otherwise
+    // accept the other device's category without replacing questions or history.
+    syncCategory: (id: string, category: BankCategory) => transaction(['banks', 'sessions'], 'readwrite', async ({ banks, sessions }) => {
+      const current = await result<GreBank | undefined>(banks.get(key(id)));
+      if (!current || bankCategory(current.category) === category) return;
+      if (await result(sessions.get(categoryKey(id)))) return current;
+      banks.put(validateBank({ ...current, category }), key(id));
     }),
     clearBankHistory: (id: string) => transaction(['sessions', 'attempts'], 'readwrite', async ({ sessions, attempts }) => {
       if (accountId) {
@@ -381,6 +396,9 @@ export function greStorage(accountId?: string) {
       assets.delete(range(bank.bank_id));
       for (const [id, blob] of blobs) assets.put(blob, key(bank.bank_id, id));
       banks.put(bank, key(bank.bank_id));
+      if (accountId && current && bankCategory(current.category) !== bankCategory(bank.category)) {
+        sessions.put(bankCategory(bank.category), categoryKey(bank.bank_id));
+      }
       const replaced = !!current && JSON.stringify(current.questions) !== JSON.stringify(bank.questions);
       if (replaced) {
         sessions.delete(key(bank.bank_id));

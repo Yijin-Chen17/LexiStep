@@ -194,9 +194,9 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const remaining = [newLeft && `新学 ${newLeft} 词`, reviewLeft && `复习 ${reviewLeft} 词`].filter(Boolean).join('、');
   const subtitle = existing
     ? `连续打卡 ${existing.streak} 天 · ${canRefresh ? '有新的学习成果，可以更新证明' : existing.badge}`
-    : eligible ? `${[vocabDone && '背单词', greDone && 'GRE 刷题', speaking && '雅思口语'].filter(Boolean).join('、')}已达标，可以领取学习完成证明。`
-    : snapshot.plan?.reviews ? `再${remaining}，或再答 ${greLeft} 道 GRE 题即可打卡。口语作答满 10 秒也可打卡。`
-    : `再答 ${greLeft} 道 GRE 题、${snapshot.plan ? '恢复并完成' : '设置并完成'}词汇计划或口语作答满 10 秒即可打卡。`;
+    : eligible ? `${[vocabDone && '背单词', greDone && '刷题', speaking && '雅思口语'].filter(Boolean).join('、')}已达标，可以领取学习完成证明。`
+    : snapshot.plan?.reviews ? `再${remaining}，或再答 ${greLeft} 道题即可打卡。口语作答满 10 秒也可打卡。`
+    : `再答 ${greLeft} 道题、${snapshot.plan ? '恢复并完成' : '设置并完成'}词汇计划或口语作答满 10 秒即可打卡。`;
   return { date: day.date, day, gre, greGoal, speaking, vocabDone, greDone, eligible, existing, canRefresh, buildCheckin, subtitle, reviewLeft };
 }
 
@@ -304,7 +304,7 @@ function renderCertificatePng(checkin: DailyCheckin, userLabel: string, quote: {
     },
     {
       x: 616,
-      title: 'GRE 刷题成果',
+      title: '刷题成果',
       main: checkin.gre.answered ? `完成 ${checkin.gre.answered} 题 · 正确 ${checkin.gre.correct} 题` : '今日暂未刷题',
       sub: checkin.gre.answered
         ? `正确率 ${Math.round(100 * checkin.gre.correct / checkin.gre.answered)}% · 用时 ${formatDurationText(checkin.gre.durationMs)}`
@@ -411,8 +411,8 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
           ${checkin.vocab.sampleTerms.length ? '<div class="checkin-word-chips" id="checkin-words"></div>' : ''}
         </section>
         <section class="checkin-stat-box">
-          <h3>GRE 刷题完成情况</h3>
-          <p class="checkin-stat-main">${checkin.gre.answered ? `作答 <strong>${checkin.gre.answered}</strong> 题 · 对 <strong>${checkin.gre.correct}</strong> 题` : '今日暂未提交 GRE 题'}</p>
+          <h3>刷题完成情况</h3>
+          <p class="checkin-stat-main">${checkin.gre.answered ? `作答 <strong>${checkin.gre.answered}</strong> 题 · 对 <strong>${checkin.gre.correct}</strong> 题` : '今日暂未提交答案'}</p>
           <p class="checkin-stat-sub">${checkin.gre.answered ? `正确率 ${greAcc} · 累计用时 ${formatDurationText(checkin.gre.durationMs)}` : '完成任意每日计划即可获得证明'}</p>
           ${checkin.gre.banks.length ? `<p class="checkin-stat-banks" id="checkin-banks"></p>` : ''}
         </section>
@@ -485,7 +485,7 @@ export function showCheckinModal(checkin: DailyCheckin, userLabel: string) {
       `称号：${checkin.badge} · 连续打卡 ${checkin.streak} 天`,
       `背单词：新学 ${checkin.vocab.normal} 词，复习 ${checkin.vocab.review} 词`,
       checkin.vocab.quizTotal ? `今日检测答对 ${checkin.vocab.quizCorrect} / ${checkin.vocab.quizTotal} 词` : '',
-      checkin.gre.answered ? `GRE 刷题：作答 ${checkin.gre.answered} 题，正确率 ${greAcc}` : '',
+      checkin.gre.answered ? `刷题：作答 ${checkin.gre.answered} 题，正确率 ${greAcc}` : '',
       checkin.speaking ? `雅思口语：达标 ${checkin.speaking} 次` : '',
       `“${q.en}” — ${q.zh}`,
     ].filter(Boolean).join('\n');

@@ -12,6 +12,17 @@ export const BANK_LIMITS = Object.freeze({ entries: 1500, archive: 64 * 1024 ** 
 export const ASSET_TYPES = Object.freeze({ png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' });
 
 export type Box = [x: number, y: number, width: number, height: number];
+export const BANK_CATEGORIES = Object.freeze({ gre: 'GRE', 'ielts-reading': '雅思阅读', 'ielts-listening': '雅思听力' });
+export type BankCategory = keyof typeof BANK_CATEGORIES;
+
+export function bankCategory(value: unknown): BankCategory {
+  return value === 'ielts-reading' || value === 'ielts-listening' ? value : 'gre';
+}
+
+export function supportsQuestion(category: BankCategory | undefined, type: string) {
+  return bankCategory(category) === 'gre' || type === 'single_choice' || type === 'multiple_choice';
+}
+
 export type Subject = 'verbal' | 'quant';
 export type QuestionType = keyof typeof QUESTION_TYPES;
 
@@ -72,6 +83,7 @@ export type BankQuestion = QuestionFields & (
 );
 
 export interface GreBank {
+  category?: BankCategory;
   schema_version: typeof BANK_VERSION | typeof BLANK_BANK_VERSION;
   bank_id: string;
   title: string;
@@ -124,6 +136,7 @@ export function fillsEveryBlank(groups: readonly (readonly string[])[], selected
 function assertBank(bank: unknown): asserts bank is GreBank {
   check(isRecord(bank) && (bank.schema_version === BANK_VERSION || bank.schema_version === BLANK_BANK_VERSION), '题包版本不受支持。');
   check(id(bank.bank_id) && text(bank.title, 200), '题库需要有效的 ID 和名称。');
+  check(bank.category === undefined || bank.category === bankCategory(bank.category), '题库分类无效。');
   const documents = mapRecords(bank.documents, '文档', 80);
   const assets = mapRecords(bank.assets, '图片');
   const materials = mapRecords(bank.materials, '共享材料');
@@ -168,6 +181,7 @@ function assertBank(bank: unknown): asserts bank is GreBank {
     check((question.section === 'verbal' || question.section === 'quant') &&
       typeof question.type === 'string' && Object.hasOwn(QUESTION_TYPES, question.type) &&
       text(question.group, 120) && text(question.number, 80), `${label}的题型、章节、科目或编号无效。`);
+    check(supportsQuestion(bankCategory(bank.category), question.type), `${label}的题型不适用于雅思，请使用单选或多选。`);
     const sources = question.source;
     validateSource(sources, label);
     const sourceKey = JSON.stringify([sources[0]?.document_id, question.group, question.number]);
@@ -223,4 +237,3 @@ export function gradeQuestion(question: BankQuestion, selection: readonly string
   return selection.length === question.answer.length && selection.every((answer) => question.answer.includes(answer));
 }
 import { isInteger, isRecord } from './validation.ts';
-

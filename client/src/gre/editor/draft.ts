@@ -1,4 +1,4 @@
-import { BANK_LIMITS, BANK_VERSION, BLANK_BANK_VERSION, COMPARISON_LABELS, QUESTION_TYPES, fillsEveryBlank, validBlankGroups, validBox, validateBank } from '../../../../shared/gre-bank.ts';
+import { BANK_LIMITS, BANK_VERSION, BLANK_BANK_VERSION, COMPARISON_LABELS, QUESTION_TYPES, supportsQuestion, bankCategory, fillsEveryBlank, validBlankGroups, validBox, validateBank } from '../../../../shared/gre-bank.ts';
 
 import type { BankContent, Box, GreBank, SourceLocation, SourceRegion, Subject } from '../../../../shared/gre-bank.ts';
 import { errorMessage } from '../../../../shared/validation.ts';
@@ -77,7 +77,7 @@ export function mergeMixedPdfDraft(draft: GreDraft, documentId: string, result: 
       !existing.answers.length && !existing.evidence && !existing.answerPage && existing.source.length === 1 &&
       existing.source[0].page === item.page && existing.source[0].box.every((v, i) => Math.abs(v - item.box[i]) < 0.001) &&
       existing.labels.join() === item.blanks[0].join();
-    if (item.blanks && (!existing || upgrade)) {
+    if (item.blanks && supportsQuestion(draft.category, 'text_completion') && (!existing || upgrade)) {
       question.type = 'text_completion';
       question.section = 'verbal';
       question.blanks = item.blanks.map((group) => [...group]);
@@ -85,7 +85,8 @@ export function mergeMixedPdfDraft(draft: GreDraft, documentId: string, result: 
       if (upgrade) updated += 1;
     }
     if (!existing) {
-      question.type = item.type;
+      if (bankCategory(draft.category) !== 'gre') question.section = 'verbal';
+      question.type = supportsQuestion(draft.category, item.type) ? item.type : 'unsupported';
       question.max = item.type === 'multiple_choice' ? item.labels.length : question.max;
       const material = item.materialKey ? materials.get(item.materialKey) : undefined;
       if (material) question.materialIds.push(material.id);
@@ -109,6 +110,7 @@ export function mergeMixedPdfDraft(draft: GreDraft, documentId: string, result: 
 
 export function draftQuestionIssues(draft: GreDraft, question: DraftQuestion) {
   const issues = [];
+  if (!supportsQuestion(draft.category, question.type)) issues.push('雅思题库支持单选和多选');
   if (!question.number.trim() || !question.group.trim()) issues.push('请填写章节和原题号');
   if (draft.questions.filter((candidate) => candidate.group === question.group && candidate.number === question.number &&
     candidate.source[0]?.document_id === question.source[0]?.document_id).length !== 1) issues.push('同一章节的原题号重复');
@@ -152,6 +154,7 @@ export async function publishDraft(draft: GreDraft, crop: (region: SourceRegion)
   if (!ready.length) throw new Error('请至少核对一道可发布的题。');
   if (excluded.length && !readyOnly) throw new Error(`还有 ${excluded.length} 道题待处理。如需部分发布，请勾选「仅发布已核对的题」。`);
   const bank: GreBank = { schema_version: BANK_VERSION, bank_id: draft.id, title: draft.title, documents: draft.documents.map(({ role, ...document }) => document), assets: [], materials: [], questions: [] };
+  if (draft.category) bank.category = draft.category;
   if (ready.some((q) => q.type === 'text_completion')) bank.schema_version = BLANK_BANK_VERSION;
   const assets = new Map<string, Blob>();
   const usedRegions = new Map<string, string>();

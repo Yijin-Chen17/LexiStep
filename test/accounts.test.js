@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { createAccountApi } from '../server/accounts.js';
 import { createSnapshot } from '../shared/study-snapshot.ts';
 import { writeBundle } from '../client/src/gre/bundle.ts';
+import { readingBank } from '../client/src/ielts/banks.ts';
 import { sampleBank } from '../client/src/gre/sample.ts';
 
 const password = 'sample passphrase one';
@@ -187,6 +188,12 @@ test('bootstraps an administrator and restricts account and shared-book manageme
   const { books } = (await guest.call('GET', 'shared/books')).data;
   const questions = books.find(book => book.kind === 'questions');
   assert.equal(questions.sourceId, sampleBank.bank_id);
+  assert.equal(questions.category, 'gre');
+  const readingZip = await writeBundle(readingBank, new Map());
+  const readingContent = Buffer.from(await readingZip.arrayBuffer()).toString('base64');
+  assert.equal((await admin.call('POST', 'admin/books', { kind: 'questions', name: '阅读', content: readingContent })).status, 201);
+  const catalog = (await guest.call('GET', 'shared/books')).data.books;
+  assert.equal(catalog.find(book => book.sourceId === readingBank.bank_id).category, 'ielts-reading');
   assert.equal(questions.itemCount, sampleBank.questions.length);
   assert.equal(questions.content, undefined);
   assert.equal(books.find(book => book.kind === 'vocabulary').itemCount, 1);
@@ -327,6 +334,7 @@ test('syncs private GRE banks and progress per account across endpoints', async 
   assert.equal(syncA.status, 200);
   assert.equal(syncA.data.banks.length, 1);
   assert.equal(syncA.data.banks[0].bank_id, sampleBank.bank_id);
+  assert.equal(syncA.data.banks[0].category, 'gre');
   assert.equal(syncA.data.progress.length, 1);
   assert.equal(syncA.data.progress[0].attempts[0].starred, true);
 

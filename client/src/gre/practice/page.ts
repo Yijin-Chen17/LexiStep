@@ -7,7 +7,7 @@ import { mountQuestionTools } from './tools.ts';
 import { showBreakdown } from './breakdown.ts';
 import '../../../styles/gre-exam.css';
 import { randomGreId } from '../crypto.ts';
-import { gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
+import { bankCategory, gradeQuestion, QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import { formatDuration } from '../format.ts';
 import { normalizeSession } from '../storage.ts';
 import { pushGreProgress } from '../sync.ts';
@@ -102,7 +102,9 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     updateTimerDisplay();
   }, 1000);
 
-  function clearImages() {
+  let panelController = new AbortController();
+  function clearPanel() {
+    panelController.abort();
     for (const url of urls.values()) URL.revokeObjectURL(url);
     urls = new Map();
   }
@@ -120,7 +122,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
   signal.addEventListener('abort', () => {
     saveClock();
     window.clearInterval(timerId);
-    clearImages();
+    clearPanel();
   }, { once: true });
 
   function syncProgressRemote() {
@@ -143,7 +145,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
   async function render(submitted = false) {
     const passageScroll = submitted ? view.querySelector('.gre-question-scroll')?.scrollTop ?? 0 : 0;
     timerPaused = true;
-    clearImages();
+    clearPanel();
     if (signal.aborted) return;
     session = normalizeSession(session);
     const answers = session.answers ?? {};
@@ -270,7 +272,8 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
     const isStarred = starredIds.has(question.id);
     const activeSelection = feedback?.submitted ?? session.selections?.[question.id] ?? session.selection;
 
-    const panel = await questionPanel({ store, bank, signal }, materials, question, urls, activeSelection, feedback);
+    panelController = new AbortController();
+    const panel = await questionPanel({ store, bank, signal: panelController.signal }, materials, question, urls, activeSelection, feedback);
     if (signal.aborted) return;
     view.innerHTML = `<section class="gre-practice" aria-labelledby="gre-question-title">
       <header class="gre-practice-meta">
@@ -317,7 +320,7 @@ export async function mountPractice(view: HTMLElement, { store, bank, signal, mo
 
     const { form, selected, error } = panel.bind(view);
     if (!session.completed) mountQuestionTools(element(view, '#gre-tools'), {
-      quant: question.section === 'quant', note: session.notes?.[question.id] ?? '',
+      quant: bankCategory(bank.category) === 'gre' && question.section === 'quant', note: session.notes?.[question.id] ?? '',
       onNote(value) {
         void store.saveNote(bank.bank_id, session, question.id, value).catch(cause => { error.textContent = errorMessage(cause); });
       },

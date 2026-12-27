@@ -93,3 +93,7 @@
   #gre-section-preview { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
   #gre-section-preview li:first-child { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 12px; }
 }
+.gre-mode-picker:has(> :last-child:nth-child(2)),
+.gre-bank-start [data-setup="timed"]:has(.gre-preset-field[hidden]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}

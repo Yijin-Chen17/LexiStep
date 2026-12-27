@@ -102,7 +102,7 @@ export function setupNavigation(app: HTMLElement, view: HTMLElement) {
     const category = parent?.querySelector<HTMLElement>('.nav-link');
     element(app, '#page-section').textContent = category && category !== active
       ? category.textContent!.trim() : page.startsWith('admin-') ? '系统管理'
-        : route.startsWith('gre/') ? 'GRE 刷题' : '学习空间';
+        : page === 'exams' ? '刷题中心' : '学习空间';
     if (changed && active && !compact.matches) requestAnimationFrame(() => reveal(active));
   };
 }

@@ -1,14 +1,14 @@
-import type { GreBank } from '../../../shared/gre-bank.ts';
+import { bankCategory, type BankCategory, type GreBank } from '../../../shared/gre-bank.ts';
 import { readBundle, writeBundle } from './bundle.ts';
 import { normalizeSession, type GreStorage } from './storage.ts';
 import type { GreAttempt, GreSession } from './types.ts';
 
 interface RemoteSyncResponse {
-  banks: { bank_id: string; title: string; updated_at: number }[];
+  banks: { bank_id: string; title: string; category?: BankCategory; updated_at: number }[];
   progress: { bank_id: string; session: GreSession | null; attempts: GreAttempt[]; updated_at: number }[];
 }
 
-const syncLocks = new Map<string, { task: Promise<void>; deleted: Set<string>; cleared: Set<string> }>();
+const syncLocks = new Map<string, { task: Promise<void>; deleted: Set<string>; cleared: Set<string>; uploaded: Set<string> }>();
 interface BankWrite {
   pendingProgress: boolean;
   task: Promise<void>;
@@ -91,6 +91,8 @@ async function uploadBank(accountId: string, store: GreStorage, bank: GreBank) {
     body: zip,
     signal: AbortSignal.timeout(30_000),
   });
+  syncLocks.get(accountId)?.uploaded.add(bank.bank_id);
+  await store.confirmCategory(bank);
 }
 
 export async function pushGreDeleteBank(accountId: string | undefined, bankId: string) {
@@ -142,11 +144,12 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
   if (existing) return existing.task;
   const deleted = new Set(readPendingDeletes(accountId));
   const cleared = new Set<string>();
+  const uploaded = new Set<string>();
   const task = (async () => {
     for (const bankId of [...deleted]) {
       await pushGreDeleteBank(accountId, bankId);
     }
-    const syncResponse = await requestGre(`sync?accountId=${encodeURIComponent(accountId)}`, '无法读取云端 GRE 数据。', {
+    const syncResponse = await requestGre(`sync?accountId=${encodeURIComponent(accountId)}`, '无法读取云端刷题数据。', {
       signal: AbortSignal.timeout(15_000),
     });
     const remote = await syncResponse.json() as RemoteSyncResponse;
@@ -158,7 +161,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
       if (deleted.has(remoteBank.bank_id)) continue;
       const local = localById.get(remoteBank.bank_id);
       if (!local) {
-        const res = await requestGre(bankPath(accountId, remoteBank.bank_id), '无法下载云端 GRE 题库。', {
+        const res = await requestGre(bankPath(accountId, remoteBank.bank_id), '无法下载云端题库。', {
           signal: AbortSignal.timeout(30_000),
         });
         const { bank, assets } = await readBundle(await res.blob());
@@ -166,6 +169,11 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
         if (deleted.has(bank.bank_id)) continue;
         await store.importBank(bank, assets);
         localById.set(bank.bank_id, bank);
+      } else if (uploaded.has(local.bank_id)) {
+        continue;
+      } else if (remoteBank.category && bankCategory(local.category) !== remoteBank.category) {
+        const pending = await store.syncCategory(local.bank_id, remoteBank.category);
+        if (pending && !deleted.has(local.bank_id)) await pushGreBank(accountId, store, pending);
       } else if (local.title !== remoteBank.title) {
         // Keep local title if renamed locally, or upload updated ZIP below.
         await pushGreBank(accountId, store, local);
@@ -199,7 +207,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
     }
     if (readPendingDeletes(accountId).length) throw new Error('部分题库尚未从云端删除，请稍后重新同步。');
   })();
-  syncLocks.set(accountId, { task, deleted, cleared });
+  syncLocks.set(accountId, { task, deleted, cleared, uploaded });
   try {
     await task;
   } finally {

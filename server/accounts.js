@@ -102,7 +102,7 @@ async function sharedBookInfo(kind, content) {
   const bytes = Buffer.from(content, 'base64');
   if (bytes.length > 64 * 1024 * 1024) throw new Error('题包过大。');
   const { bank } = await readBundle(new Blob([bytes]));
-  return { sourceId: bank.bank_id, itemCount: bank.questions.length };
+  return { sourceId: bank.bank_id, itemCount: bank.questions.length, category: bank.category ?? 'gre' };
 }
 
 function allowedOrigin(request, origin) {
@@ -136,17 +136,19 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
   if (!columns.has('status')) db.exec("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
   db.exec(`CREATE TABLE IF NOT EXISTS shared_books (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL, created INTEGER NOT NULL,
-    source_id TEXT, item_count INTEGER
+    source_id TEXT, item_count INTEGER, category TEXT
   )`);
   // Existing uploads can contain large ZIPs. Index each one on its first download.
   const bookColumns = new Set(db.prepare('PRAGMA table_info(shared_books)').all().map(column => column.name));
   if (!bookColumns.has('source_id')) db.exec('ALTER TABLE shared_books ADD COLUMN source_id TEXT');
+  if (!bookColumns.has('category')) db.exec('ALTER TABLE shared_books ADD COLUMN category TEXT');
   if (!bookColumns.has('item_count')) db.exec('ALTER TABLE shared_books ADD COLUMN item_count INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS gre_banks (
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       bank_id TEXT NOT NULL,
       title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'gre',
       bundle BLOB NOT NULL,
       updated_at INTEGER NOT NULL,
       PRIMARY KEY (user_id, bank_id)
@@ -160,6 +162,9 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
       PRIMARY KEY (user_id, bank_id)
     );
   `);
+  if (!db.prepare('PRAGMA table_info(gre_banks)').all().some(column => column.name === 'category')) {
+    db.exec("ALTER TABLE gre_banks ADD COLUMN category TEXT NOT NULL DEFAULT 'gre'");
+  }
   if (needsAdmin && !adminPassword && !db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
     db.close();
     throw new Error('请先运行 npm run init:admin 初始化管理员。');
@@ -429,7 +434,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
       json(response, 200, { ok: true });
     },
     'GET /api/shared/books': (request, response) => {
-      const books = db.prepare(`SELECT id, kind, name, created, source_id AS sourceId, item_count AS itemCount
+      const books = db.prepare(`SELECT id, kind, name, created, source_id AS sourceId, item_count AS itemCount, category
         FROM shared_books ORDER BY created DESC`).all();
       json(response, 200, { books });
     },
@@ -440,7 +445,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
     },
     'GET /api/shared/book': async (request, response) => {
       const id = new URL(request.url ?? '', 'http://localhost').searchParams.get('id');
-      const book = db.prepare(`SELECT id, kind, name, content, source_id AS sourceId, item_count AS itemCount
+      const book = db.prepare(`SELECT id, kind, name, content, source_id AS sourceId, item_count AS itemCount, category
         FROM shared_books WHERE id = ?`).get(id);
       if (!book) throw new ApiError(404, '资料不存在。');
       if (!book.sourceId || book.itemCount === null) {
@@ -449,7 +454,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
         } catch {
           throw new ApiError(400, '公共资料格式有误，请联系管理员重新发布。');
         }
-        db.prepare('UPDATE shared_books SET source_id = ?, item_count = ? WHERE id = ?').run(book.sourceId, book.itemCount, id);
+        db.prepare('UPDATE shared_books SET source_id = ?, item_count = ?, category = ? WHERE id = ?').run(book.sourceId, book.itemCount, book.category ?? null, id);
       }
       json(response, 200, { book });
     },
@@ -463,8 +468,8 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
       catch { throw new ApiError(400, '词库或题包格式无效。'); }
       requireAdmin(request);
       const id = randomUUID();
-      db.prepare('INSERT INTO shared_books (id, kind, name, content, created, source_id, item_count) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(id, kind, name.trim(), content, now(), info.sourceId, info.itemCount);
+      db.prepare('INSERT INTO shared_books (id, kind, name, content, created, source_id, item_count, category) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, kind, name.trim(), content, now(), info.sourceId, info.itemCount, info.category ?? null);
       json(response, 201, { id });
     },
     'POST /api/admin/delete-book': async (request, response) => {
@@ -522,7 +527,7 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
     },
     'GET /api/gre/sync': (request, response) => {
       const user = greReader(request, new URL(request.url ?? '', 'http://localhost').searchParams);
-      const banks = db.prepare('SELECT bank_id, title, updated_at FROM gre_banks WHERE user_id = ? ORDER BY updated_at DESC').all(user.id);
+      const banks = db.prepare('SELECT bank_id, title, category, updated_at FROM gre_banks WHERE user_id = ? ORDER BY updated_at DESC').all(user.id);
       const rows = db.prepare('SELECT bank_id, session_json, attempts_json, updated_at FROM gre_progress WHERE user_id = ?').all(user.id);
       const progress = rows.map((row) => ({
         bank_id: row.bank_id,
@@ -558,9 +563,9 @@ export function createAccountApi({ database, origin, sendEmail, now = Date.now, 
       if (bank.bank_id !== bankId) throw new ApiError(400, '题包编号不匹配。');
       const user = checkAccount(request, accountId);
       const updatedAt = now();
-      db.prepare(`INSERT INTO gre_banks (user_id, bank_id, title, bundle, updated_at) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT(user_id, bank_id) DO UPDATE SET title = excluded.title, bundle = excluded.bundle, updated_at = excluded.updated_at`)
-        .run(user.id, bank.bank_id, bank.title, bytes, updatedAt);
+      db.prepare(`INSERT INTO gre_banks (user_id, bank_id, title, category, bundle, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, bank_id) DO UPDATE SET title = excluded.title, category = excluded.category, bundle = excluded.bundle, updated_at = excluded.updated_at`)
+        .run(user.id, bank.bank_id, bank.title, bank.category ?? 'gre', bytes, updatedAt);
       json(response, 200, { ok: true, updatedAt });
     },
     'POST /api/gre/delete-bank': async (request, response) => {

@@ -2,12 +2,13 @@ import '../../styles/gre-start.css';
 import { paceOptions } from './practice/report.ts';
 import { matchingQuestions, questionQueue, questionSearchText, roundSizes } from './practice/queue.ts';
 import { buildExamPlan, issuePromptLimit, maxMinutes, timedPresets } from './practice/plan.ts';
-import { BANK_LIMITS, QUESTION_TYPES, validateBank } from '../../../shared/gre-bank.ts';
+import { BANK_CATEGORIES, BANK_LIMITS, QUESTION_TYPES, bankCategory, supportsQuestion, validateBank, type BankCategory } from '../../../shared/gre-bank.ts';
 import { PLAN_LIMITS } from '../../../shared/study-snapshot.ts';
 import { readBundle, writeBundle } from './bundle.ts';
 import { randomGreId } from './crypto.ts';
 import { formatDuration } from './format.ts';
-import { bankRoute, draftRoute, practiceRoute } from './routes.ts';
+import { bankRoute, categoryOptions, categoryRoutes, draftRoute, examNavigation, hubCategory, practiceRoute } from './routes.ts';
+import { listeningBank, readingBank } from '../ielts/banks.ts';
 import { sampleBank } from './sample.ts';
 import { bankStats, greStorage, normalizeSession } from './storage.ts';
 import { pushGreBank, pushGreDeleteBank, pushGreProgress, syncGreAccount } from './sync.ts';
@@ -44,23 +45,32 @@ async function sameBundle(store: GreStorage, bank: GreBank, assets: ReadonlyMap<
   return true;
 }
 
-async function hub(view: HTMLElement, context: GreScreenContext) {
+async function hub(view: HTMLElement, context: GreScreenContext, category: BankCategory) {
   const { store, navigate, signal, accountId } = context;
-  const [banks, drafts] = await Promise.all([store.listBanks(), store.listDrafts()]);
+  const [allBanks, allDrafts] = await Promise.all([store.listBanks(), store.listDrafts()]);
+  const banks = allBanks.filter(bank => bankCategory(bank.category) === category);
+  const drafts = allDrafts.filter(draft => bankCategory(draft.category) === category);
+  const demo = { gre: sampleBank, 'ielts-reading': readingBank, 'ielts-listening': listeningBank }[category];
+  const intro = {
+    gre: '自由练习、限时训练或完整模考。',
+    'ielts-reading': '阅读短文，练习判断题和选择题，提交后查看解析。',
+    'ielts-listening': '原创题可用本机英文语音朗读。导入的试题可配合自己的音频练习。',
+  }[category];
   if (signal.aborted) return;
   const stats = await bankStats(store, banks);
   if (signal.aborted) return;
   const checkin = context.getCheckinInfo?.();
   const goalOptions = [1, 3, 5, 10, 15, 20, 30];
-  const showDemo = !banks.some((bank) => bank.bank_id === sampleBank.bank_id);
+  const showDemo = !allBanks.some((bank) => bank.bank_id === demo.bank_id);
   const hasMock = banks.some((bank) => bank.bank_id === 'lexistep-practice-set-01');
-  const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">添加原创演示题库</button>`;
+  const demoButton = (className: string) => `<button type="button" class="${className}" id="gre-demo">${category === 'gre' ? '添加原创演示题库' : `添加原创${BANK_CATEGORIES[category]}题（${demo.questions.length} 题）`}</button>`;
   view.innerHTML = `<section class="gre-page gre-hub">
-    <header class="page-intro"><div><h1>GRE 刷题</h1><p class="page-subtitle">打开题库，选择自由练习、限时训练或完整模考。</p></div>
-      <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import">导入题包</a><a class="primary-button" href="#gre/pdf">导入 PDF</a></div></header>
+    <header class="page-intro"><div><h1>刷题中心</h1><p class="page-subtitle">${BANK_CATEGORIES[category]} · ${intro}</p></div>
+      <div class="gre-actions">${accountId ? '<button class="outline-button" type="button" id="gre-sync">同步云端</button>' : ''}<a class="outline-button" href="#gre/import?category=${category}">导入题包</a><a class="primary-button" href="#gre/pdf?category=${category}">导入 PDF</a></div></header>
+    ${examNavigation(category)}
     ${checkin ? `<section class="gre-daily-card" aria-labelledby="gre-daily-label">
       <div class="gre-daily-info">
-        <h2 id="gre-daily-label">今日刷题</h2>
+        <h2 id="gre-daily-label">今日刷题 · 全部考试</h2>
         <p class="day-number" id="gre-daily-progress"><strong></strong> <span></span></p>
         <progress aria-labelledby="gre-daily-label gre-daily-progress"></progress>
         <p class="gre-help" id="gre-goal-hint" role="status"></p>
@@ -78,16 +88,16 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       <div class="checkin-history-row" id="gre-checkin-history" hidden></div>
     </section>` : ''}
     ${accountId ? '<p class="gre-help" id="gre-sync-status" role="status"></p>' : ''}
-    <section class="gre-mock-invite">
+    ${category === 'gre' ? `<section class="gre-mock-invite">
       <div><h2>原创模考训练卷 01</h2><p>Issue 写作 + 54 道客观题 · 共 118 分钟 · 含解析</p></div>
       <button type="button" class="outline-button" id="gre-full-demo">${hasMock ? '打开模考设置' : '添加训练卷并设置模考'}</button>
-    </section>
+    </section>` : ''}
     <section class="gre-bank-section" aria-labelledby="gre-banks-heading">
-      <header class="gre-bank-section-head"><h2 id="gre-banks-heading">我的题库</h2>${banks.length && showDemo ? demoButton('text-button') : ''}</header>
+      <header class="gre-bank-section-head"><h2 id="gre-banks-heading">我的${category === 'gre' ? ' GRE ' : BANK_CATEGORIES[category]}题库</h2>${banks.length && showDemo ? demoButton('text-button') : ''}</header>
       <div class="gre-bank-list" id="gre-banks-list">${banks.length ? '' : `<div class="gre-bank-empty">
         <span class="module-icon"><svg aria-hidden="true"><use href="#i-practice"/></svg></span>
         <h3>还没有题库</h3><p>导入自己的题目，或用原创演示题熟悉练习流程。</p>
-        ${demoButton('outline-button')}
+        ${showDemo ? demoButton('outline-button') : '<a class="outline-button" href="#my-banks">查看全部题库</a>'}
       </div>`}</div>
     </section>
     ${drafts.length ? '<section class="gre-draft-list"><h2>PDF 校对草稿</h2><div class="gre-bank-list" id="gre-drafts-list"></div></section>' : ''}
@@ -124,7 +134,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
         : info.canRefresh ? '更新今日证明' : info.eligible ? '立即打卡'
         : `再刷 ${Math.max(0, info.goal - info.answered)} 题可打卡`;
       element(view, '#gre-goal-hint').textContent = info.answered >= info.goal ? '今日刷题目标已达成。'
-        : info.eligible ? '今日词汇计划已完成，可以打卡。' : '完成刷题目标或今日词汇计划即可打卡。';
+        : info.eligible ? '今日已有项目达标，可以打卡。' : '完成刷题目标或今日词汇计划即可打卡。';
     }
     updateCheckin(checkin);
     checkin.renderHistory(history);
@@ -188,7 +198,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       try {
         await store.deleteBank(bank.bank_id);
         await pushGreDeleteBank(accountId, bank.bank_id);
-        if (!signal.aborted) await hub(view, context);
+        if (!signal.aborted) await hub(view, context, category);
       } catch (error) {
         if (!signal.aborted) element(view, '#gre-hub-error').textContent = errorMessage(error);
         remove.disabled = false;
@@ -222,7 +232,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
         remove.disabled = true;
         try {
           await store.deleteDraft(draft.id);
-          if (!signal.aborted) await hub(view, context);
+          if (!signal.aborted) await hub(view, context, category);
         } catch (error) {
           if (!signal.aborted) element(view, '#gre-hub-error').textContent = errorMessage(error);
           remove.disabled = false;
@@ -244,7 +254,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
       try {
         await syncGreAccount(accountId, store);
         if (!signal.aborted) {
-          await hub(view, context);
+          await hub(view, context, category);
           const refreshedStatus = view.querySelector('#gre-sync-status');
           if (refreshedStatus) refreshedStatus.textContent = '已同步最新云端题库与刷题进度。';
         }
@@ -261,7 +271,7 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   async function addPracticeSet(button: HTMLButtonElement, full: boolean) {
     button.disabled = true;
     try {
-      const selected = full ? (await import('./mock/bank.ts')).mockBank : validateBank(sampleBank);
+      const selected = full ? (await import('./mock/bank.ts')).mockBank : validateBank(demo);
       const existing = await store.bank(selected.bank_id);
       signal.throwIfAborted();
       if (!existing) {
@@ -275,16 +285,17 @@ async function hub(view: HTMLElement, context: GreScreenContext) {
   }
   const button = view.querySelector<HTMLButtonElement>('#gre-demo');
   button?.addEventListener('click', () => void addPracticeSet(button, false));
-  const full = element<HTMLButtonElement>(view, '#gre-full-demo');
-  full.onclick = () => void addPracticeSet(full, true);
+  const full = view.querySelector<HTMLButtonElement>('#gre-full-demo');
+  if (full) full.onclick = () => void addPracticeSet(full, true);
 }
 
-export async function createPdfDraft({ store, file, answerFile, title, autoScan, target = 'private', signal }: {
+export async function createPdfDraft({ store, file, answerFile, title, autoScan, category = 'gre', target = 'private', signal }: {
   store: GreStorage;
   file: File;
   answerFile?: File | null;
   title?: string;
   autoScan: boolean;
+  category?: BankCategory;
   target?: 'private' | 'shared';
   signal?: AbortSignal;
 }) {
@@ -305,17 +316,19 @@ export async function createPdfDraft({ store, file, answerFile, title, autoScan,
   }
   signal?.throwIfAborted();
   const id = `gre-${randomGreId()}`;
-  const resolvedTitle = (title ?? '').trim() || documents[0].filename.replace(/\.pdf$/i, '').slice(0, 200) || 'GRE 题库';
-  const draft = { id, title: resolvedTitle, documents, materials: [], questions: [], autoScan: autoScan && !blobs.has(documents[1]?.id ?? ''), target };
+  const resolvedTitle = (title ?? '').trim() || documents[0].filename.replace(/\.pdf$/i, '').slice(0, 200) || `${BANK_CATEGORIES[category]}题库`;
+  const draft = { id, category, title: resolvedTitle, documents, materials: [], questions: [], autoScan: autoScan && !blobs.has(documents[1]?.id ?? ''), target };
   await store.createDraft(draft, blobs);
   return draft;
 }
 
-function importForm(view: HTMLElement, { store, navigate, signal, accountId }: GreScreenContext, pdf: boolean) {
+function importForm(view: HTMLElement, { store, navigate, signal, accountId }: GreScreenContext, pdf: boolean, category: BankCategory) {
   view.innerHTML = `<section class="gre-page gre-form-page">
-    <header class="page-intro"><div><h1>${pdf ? '导入 PDF' : '导入 GRE 题包'}</h1><p class="page-subtitle">${pdf ? '可以直接打开包含试题、答案和解析的整本 PDF。' : '选择包含 bank.json 和题面图片的 ZIP。'}</p></div><a class="outline-button" href="#gre">返回题库</a></header>
+    <header class="page-intro"><div><h1>${pdf ? '导入 PDF' : '导入题包'}</h1><p class="page-subtitle">${pdf ? '可以直接打开包含试题、答案和解析的整本 PDF。' : '选择包含 bank.json 和题面图片的 ZIP。'}</p></div><a class="outline-button" href="#${categoryRoutes[category]}">返回题库</a></header>
     <form class="gre-import-form">
       <p class="gre-help">${pdf ? '每份 PDF 最多 100 MB。原文件和草稿保存在当前浏览器。' : 'ZIP 题包最多 64 MiB。校验通过后可确认导入。'}${accountId ? '加入题库后会同步题目与题图到当前账号。' : ''}</p>
+      <label>考试板块<select name="category">${pdf ? '' : '<option value="">沿用题包分类</option>'}${categoryOptions(pdf ? category : undefined)}</select></label>
+      <p class="gre-help">雅思阅读与听力支持单选、多选。未标注分类的旧题包默认归入 GRE。</p>
       ${pdf ? `<label>题库名称（可选）<input type="text" name="title" maxlength="200" placeholder="默认使用原 PDF 文件名"></label>
         <label>PDF 文件<input type="file" name="file" accept=".pdf,application/pdf" required></label>
         <label class="gre-auto-scan"><input type="checkbox" name="autoScan" checked>打开后识别整份 PDF 的题目和答案</label>
@@ -364,12 +377,15 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
           answerFile: answerInput instanceof File ? answerInput : null,
           title: String(fields.get('title') ?? ''),
           autoScan: fields.has('autoScan'),
+          category: bankCategory(fields.get('category')),
           signal: importSignal,
         });
         if (!importSignal.aborted) navigate(`gre/draft/${created.id}`);
         return;
       }
-      const { bank, assets } = await readBundle(file);
+      const { bank: incomingBank, assets } = await readBundle(file);
+      const selected = fields.get('category');
+      const bank = selected ? validateBank({ ...incomingBank, category: bankCategory(selected) }) : incomingBank;
       const existing = await store.bank(bank.bank_id);
       const duplicate = await sameBundle(store, bank, assets, existing);
       if (importSignal.aborted) return;
@@ -383,13 +399,13 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
       const added = bank.questions.filter((question) => !previous.has(question.id)).length;
       const updated = bank.questions.filter((question) => previous.has(question.id) && JSON.stringify(question) !== JSON.stringify(previous.get(question.id))).length;
       const removed = [...previous.keys()].filter((id) => !incoming.has(id)).length;
-      status.textContent = `「${bank.title}」共 ${bank.questions.length} 题。新增 ${added}，更新 ${updated}，移除 ${removed}。`;
+      status.textContent = `${BANK_CATEGORIES[bankCategory(bank.category)]} ·「${bank.title}」共 ${bank.questions.length} 题。新增 ${added}，更新 ${updated}，移除 ${removed}。`;
       if (existing) {
         const note = document.createElement('p');
         note.className = 'gre-help';
         note.textContent = JSON.stringify(existing.questions) !== JSON.stringify(bank.questions)
           ? '更新题目会清除当前练习、历史报告和作文，保留各题的作答和收藏记录。请先下载需要的作文。'
-          : '更新题包会替换此题库的名称和图片，既有作答记录会保留。';
+          : '更新题包会替换此题库的名称、分类和图片，既有作答记录会保留。';
         summary.append(note);
       }
       const confirm = document.createElement('button');
@@ -469,6 +485,8 @@ function renderRoundLinks(view: HTMLElement, bankId: string, session: GreSession
 async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: GreBank }, openMock = false) {
   const { store, navigate, signal, accountId } = context;
   let { bank } = context;
+  const category = bankCategory(bank.category);
+  const ielts = category !== 'gre';
   const [rawSession, attempts] = await Promise.all([store.session(bank.bank_id), store.attempts(bank.bank_id)]);
   if (signal.aborted) return;
 
@@ -497,16 +515,17 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
         <h1 id="gre-bank-title"></h1>
         <form class="gre-rename-form" id="gre-rename-form" hidden>
           <input type="text" name="title" maxlength="200" aria-label="题库名称" required>
+          <select name="category" aria-label="考试板块">${categoryOptions(category)}</select>
           <button class="primary-button" type="submit">保存</button>
           <button class="text-button" type="button" id="gre-rename-cancel">取消</button>
         </form>
-        <p class="page-subtitle">${bank.questions.length} 题 · 已练 ${metrics.practiced.length} 题 · ${metrics.wrong.length} 题待重练</p>
+        <p class="page-subtitle">${BANK_CATEGORIES[category]} · ${bank.questions.length} 题 · 已练 ${metrics.practiced.length} 题 · ${metrics.wrong.length} 题待重练</p>
       </div>
       <div class="gre-actions">
-        <a class="outline-button" href="#gre">所有题库</a>
+        <a class="outline-button" href="#${categoryRoutes[category]}">返回${category === 'gre' ? ' GRE 题库' : BANK_CATEGORIES[category]}</a>
         <details class="bank-tools"><summary class="outline-button">管理题库</summary>
           <div>
-            <button class="text-button" type="button" id="gre-rename-open">重命名</button>
+            <button class="text-button" type="button" id="gre-rename-open">名称与分类</button>
             <button class="text-button" type="button" id="gre-export-bank">导出 ZIP</button>
             <button class="text-button gre-danger-link" type="button" id="gre-clear-history" hidden>清空记录</button>
             <button class="text-button gre-danger-link" type="button" id="gre-delete-bank">删除题库</button>
@@ -525,14 +544,14 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
       <div class="gre-mode-picker" role="radiogroup" aria-label="练习模式">
         <label><input type="radio" name="kind" value="free" checked>自由练习</label>
         <label><input type="radio" name="kind" value="timed">限时训练</label>
-        <label><input type="radio" name="kind" value="mock">完整模考</label>
+        ${ielts ? '' : '<label><input type="radio" name="kind" value="mock">完整模考</label>'}
       </div>
       <fieldset class="gre-start-fields" data-setup="free">
         <legend class="sr-only">自由练习设置</legend>
         <label>练习范围 <select name="mode"><option value="all">全部题目</option>
-          <option value="verbal">Verbal</option><option value="quant">Quant</option>
+          ${ielts ? '' : '<option value="verbal">Verbal</option><option value="quant">Quant</option>'}
           <option value="wrong">错题</option><option value="starred">已收藏</option>
-          ${Object.entries(QUESTION_TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+          ${Object.entries(QUESTION_TYPES).filter(([type]) => supportsQuestion(category, type)).map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
         <label>章节筛选 <select name="group"><option value="">全部章节</option>
           </select></label>
         <label>每轮题数 <select name="limit"><option value="">全部</option>
@@ -542,10 +561,10 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
       </fieldset>
       <fieldset class="gre-start-fields" data-setup="timed" hidden disabled>
         <legend class="sr-only">限时训练设置</legend>
-        <label class="gre-preset-field">节次与限时<select name="preset">
-          ${timedPresets.map((preset) => `<option value="${preset.id}">${preset.name} · ${preset.count} 题 / ${preset.minutes} 分钟</option>`).join('')}
+        <label class="gre-preset-field"${ielts ? ' hidden' : ''}>节次与限时<select name="preset">
+          ${(ielts ? [] : timedPresets).map((preset) => `<option value="${preset.id}">${preset.name} · ${preset.count} 题 / ${preset.minutes} 分钟</option>`).join('')}
           <option value="custom">自定义题数和时长</option></select></label>
-        <label>科目<select name="subject"><option value="all">综合</option><option value="verbal">Verbal</option><option value="quant">Quant</option></select></label>
+        <label>科目<select name="subject"><option value="all">综合</option>${ielts ? '' : '<option value="verbal">Verbal</option><option value="quant">Quant</option>'}</select></label>
         <label>题数<input type="number" name="count" inputmode="numeric" min="1" max="${BANK_LIMITS.entries}" step="1" value="${Math.min(bank.questions.length, 12)}" required></label>
         <label>时长（分钟）<input type="number" name="minutes" inputmode="numeric" min="1" max="${maxMinutes}" step="1" value="${Math.ceil(Math.min(bank.questions.length, 12) * 1.5)}" required></label>
       </fieldset>
@@ -631,7 +650,13 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   const renameOpen = element<HTMLButtonElement>(view, '#gre-rename-open');
   const renameForm = element<HTMLFormElement>(view, '#gre-rename-form');
   const renameInput = element<HTMLInputElement>(renameForm, '[name="title"]');
+  const categoryInput = element<HTMLSelectElement>(renameForm, '[name="category"]');
+  if (bank.questions.some(question => !supportsQuestion('ielts-reading', question.type))) {
+    categoryInput.disabled = true;
+    categoryInput.title = '含 GRE 专属题型的题库不能改为雅思。';
+  }
   renameOpen.addEventListener('click', () => {
+    categoryInput.value = category;
     renameInput.value = bank.title;
     renameForm.hidden = false;
     titleEl.hidden = true;
@@ -644,11 +669,13 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   renameForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
-      bank = await store.renameBank(bank.bank_id, renameInput.value);
+      bank = await store.updateBankInfo(bank.bank_id, renameInput.value, bankCategory(categoryInput.value));
+      void pushGreBank(accountId, store, bank).catch(() => {});
+      if (signal.aborted) return;
+      if (bank.category !== category) return bankPage(view, { ...context, bank });
       titleEl.textContent = bank.title;
       renameForm.hidden = true;
       titleEl.hidden = false;
-      void pushGreBank(accountId, store, bank).catch(() => {});
     } catch (cause) {
       error.textContent = errorMessage(cause);
     }
@@ -674,7 +701,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     try {
       await store.deleteBank(bank.bank_id);
       await pushGreDeleteBank(accountId, bank.bank_id);
-      if (!signal.aborted) navigate('gre');
+      if (!signal.aborted) navigate(categoryRoutes[category]);
     } catch (cause) {
       error.textContent = errorMessage(cause);
     }
@@ -709,7 +736,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
     }
     const custom = preset.value === 'custom';
     for (const field of startForm.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name="subject"], [name="count"], [name="minutes"]')) {
-      field.closest('label')!.hidden = field.disabled = !custom;
+      field.closest('label')!.hidden = field.disabled = !custom || (ielts && field.name === 'subject');
     }
     grouped.closest('label')!.hidden = grouped.disabled = kind !== 'free';
     short.closest('label')!.hidden = short.disabled = kind !== 'mock';
@@ -760,7 +787,7 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
   startForm.addEventListener('input', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.type === 'number') updateStartButton();
   });
-  if (openMock) element<HTMLInputElement>(startForm, '[name="kind"][value="mock"]').checked = true;
+  if (openMock && !ielts) element<HTMLInputElement>(startForm, '[name="kind"][value="mock"]').checked = true;
   updateStartButton();
   startForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -923,7 +950,13 @@ export async function mountGre(view: HTMLElement, route: string, { accountId, na
   const bankMatch = bankRoute.exec(path);
   const draftMatch = draftRoute.exec(path);
   const practiceMatch = practiceRoute.exec(path);
-  if (path === 'gre/import' || path === 'gre/pdf') return importForm(view, context, path === 'gre/pdf');
+  const category = hubCategory(path) ?? 'gre';
+  if (path === 'ielts/writing') {
+    const { mountWriting } = await import('../ielts/writing.ts');
+    if (!signal.aborted) mountWriting(view, signal, accountId);
+    return;
+  }
+  if (path === 'gre/import' || path === 'gre/pdf') return importForm(view, context, path === 'gre/pdf', bankCategory(params.get('category')));
   if (draftMatch) {
     const draft = await context.store.draft(draftMatch[1]);
     if (signal.aborted) return;
@@ -940,9 +973,11 @@ export async function mountGre(view: HTMLElement, route: string, { accountId, na
     if (bankMatch) return bankPage(view, { ...context, bank }, params.get('kind') === 'mock');
     const mode = practiceMatch?.[2];
     if (!mode || !isGreMode(mode)) throw new Error('未知的练习方式。');
+    if (bankCategory(bank.category) !== 'gre' && params.has('kind') &&
+      (params.get('kind') !== 'timed' || params.get('preset') !== 'custom')) return navigate(`gre/bank/${bankId}`);
     const { mountPractice } = await import('./practice/page.ts');
     if (!signal.aborted) return mountPractice(view, { ...context, bank, mode, params });
     return;
   }
-  return hub(view, context);
+  return hub(view, context, category);
 }

@@ -1,4 +1,6 @@
 .speaking { container-type: inline-size; }
+#essay-prompt { margin-top: 18px; }
+#essay-prompt ~ .sp-controls { margin-top: 10px; color: var(--muted); font-size: .85rem; }
 .sp-head, .sp-controls, .sp-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
 .sp-head p { color: var(--accent); font: 650 .76rem var(--mono); letter-spacing: .12em; margin-bottom: 6px; }
 .sp-parts { display: flex; margin: 24px 0 16px; gap: 6px; padding: 5px; width: fit-content; border-radius: 14px; background: var(--field); }
