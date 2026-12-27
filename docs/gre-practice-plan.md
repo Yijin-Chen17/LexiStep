@@ -1,6 +1,6 @@
 # LexiStep GRE 刷题开发计划
 
-首版已接入首页、五种题型、错题重练、PDF 校对和 ZIP 题包交换。启动与操作方式见 [README](../README.md)，题包字段见 [JSON Schema](../shared/gre-bank.schema.json)。真实试卷的提取准确率、扫描件流程和 Windows/macOS 性能留待代表性样本验证。
+首版已接入首页、五种题型、错题重练、PDF 校对和 ZIP 题包交换。启动见[开发指南](development.md#网页版启动)，练习和导入见[使用指南](learning-guide.md#刷题中心)，题包字段见 [JSON Schema](../shared/gre-bank.schema.json)。真实试卷的提取准确率、扫描件流程和 Windows/macOS 性能留待代表性样本验证。
 
 ## 1. 目标
 
