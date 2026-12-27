@@ -1,6 +1,9 @@
 import type { GreBank } from '../../../shared/gre-bank.ts';
 import type { GreAttempt, GreDraft, GreFeedback, GreSession } from './types.ts';
 import { withArchive } from './practice/archive.ts';
+import { randomGreId } from './crypto.ts';
+
+interface ProgressReset { token: string; replaceBank: boolean }
 
 interface StoreValues {
   banks: GreBank;
@@ -82,21 +85,29 @@ function cursorAll<T>(store: IDBObjectStore, range: IDBKeyRange): Promise<[IDBVa
 
 export function normalizeSession(session: GreSession): GreSession {
   // IDs such as "constructor" and "toString" are valid in imported banks.
+  const queued = new Set(session.queue);
   const answers: Record<string, GreFeedback> = Object.assign(Object.create(null), session.answers);
-  for (const record of session.records ?? []) {
-    if (!answers[record.questionId]) answers[record.questionId] = record;
+  for (const id of Object.keys(answers)) {
+    if (!queued.has(id)) delete answers[id];
   }
-  if (session.feedback && !answers[session.feedback.questionId]) {
+  for (const record of Array.isArray(session.records) ? session.records : []) {
+    if (record && queued.has(record.questionId) && !answers[record.questionId]) answers[record.questionId] = record;
+  }
+  if (session.feedback && queued.has(session.feedback.questionId) && !answers[session.feedback.questionId]) {
     answers[session.feedback.questionId] = session.feedback;
   }
   const selections: Record<string, string[]> = Object.assign(Object.create(null), session.selections);
+  for (const id of Object.keys(selections)) {
+    if (!queued.has(id) || !Array.isArray(selections[id])) delete selections[id];
+  }
+  const selection = Array.isArray(session.selection) ? session.selection : [];
   const activeId = session.queue[session.index];
-  if (activeId && !selections[activeId] && session.selection.length) {
-    selections[activeId] = [...session.selection];
+  if (activeId && !selections[activeId] && selection.length) {
+    selections[activeId] = [...selection];
   }
   const pendingTimes = Object.assign(Object.create(null), session.pendingTimes);
   const notes = Object.assign(Object.create(null), session.notes);
-  return { ...session, answers, selections, pendingTimes, notes };
+  return { ...session, selection, answers, selections, pendingTimes, notes };
 }
 
 function activeSession(raw: GreSession | undefined, expected: GreSession) {
@@ -183,7 +194,7 @@ export function mergeSessions(local: GreSession | undefined, incoming: GreSessio
   // A later autosave from another device cannot reopen a submitted exam,
   // even if its report has since moved into the other device's archive.
   const submitted = (draft: GreSession, other: GreSession) => !!draft.exam && !draft.completed &&
-    ((other.id === draft.id && other.completed) || other.archive?.some(item => item.id === draft.id && item.completed));
+    ((other.id === draft.id && other.completed) || (Array.isArray(other.archive) && other.archive.some(item => item?.id === draft.id && item.completed)));
   if (submitted(local, incoming)) return withArchive(incoming, local);
   if (submitted(incoming, local)) return withArchive(local, incoming);
   const preferIncoming = newer > 0 || (newer === 0 && score(incoming) > score(local));
@@ -298,6 +309,10 @@ export async function bankStats(store: GreStorage, banks: readonly GreBank[]) {
 
 export function greStorage(accountId?: string) {
   const key = (...parts: IDBValidKey[]) => scopeKey(accountId, ...parts);
+  // Metadata lives outside both session key ranges, in the same transaction as the reset.
+  const resetKey = (id: string) => ['progress-reset', accountId ?? '', id];
+  const resetFor = (sessions: IDBObjectStore, id: string) =>
+    result<ProgressReset | undefined>(sessions.get(resetKey(id)));
   const range = (...parts: string[]) => scopeRange(accountId, ...parts);
   const read = <K extends StoreName>(store: K, ...parts: string[]) =>
     transaction([store], 'readonly', (stores) => result<StoreValues[K] | undefined>(stores[store].get(key(...parts))));
@@ -310,6 +325,7 @@ export function greStorage(accountId?: string) {
       banks.delete(key(id));
       assets.delete(range(id));
       sessions.delete(key(id));
+      sessions.delete(resetKey(id));
       attempts.delete(range(id));
     }),
     renameBank: (id: string, title: string) => transaction(['banks'], 'readwrite', async ({ banks }) => {
@@ -321,9 +337,24 @@ export function greStorage(accountId?: string) {
       banks.put(updated, key(id));
       return updated;
     }),
-    clearBankHistory: (id: string) => transaction(['sessions', 'attempts'], 'readwrite', ({ sessions, attempts }) => {
+    clearBankHistory: (id: string) => transaction(['sessions', 'attempts'], 'readwrite', async ({ sessions, attempts }) => {
+      if (accountId) {
+        const pending = await resetFor(sessions, id);
+        sessions.put({ token: randomGreId(), replaceBank: !!pending?.replaceBank }, resetKey(id));
+      }
       sessions.delete(key(id));
       attempts.delete(range(id));
+    }),
+    progressForUpload: (id: string) => transaction(['sessions', 'attempts'], 'readonly', async ({ sessions, attempts }) => {
+      const [session, rows, reset] = await Promise.all([
+        result<GreSession | undefined>(sessions.get(key(id))),
+        result<GreAttempt[]>(attempts.getAll(range(id))),
+        resetFor(sessions, id),
+      ]);
+      return { session, attempts: rows, reset };
+    }),
+    confirmReset: (id: string, token: string) => transaction(['sessions'], 'readwrite', async ({ sessions }) => {
+      if ((await resetFor(sessions, id))?.token === token) sessions.delete(resetKey(id));
     }),
     bank: (id: string) => read('banks', id),
     asset: (bank: string, id: string) => read('assets', bank, id),
@@ -350,7 +381,12 @@ export function greStorage(accountId?: string) {
       assets.delete(range(bank.bank_id));
       for (const [id, blob] of blobs) assets.put(blob, key(bank.bank_id, id));
       banks.put(bank, key(bank.bank_id));
-      if (current && JSON.stringify(current.questions) !== JSON.stringify(bank.questions)) sessions.delete(key(bank.bank_id));
+      const replaced = !!current && JSON.stringify(current.questions) !== JSON.stringify(bank.questions);
+      if (replaced) {
+        sessions.delete(key(bank.bank_id));
+        if (accountId) sessions.put({ token: randomGreId(), replaceBank: true }, resetKey(bank.bank_id));
+      }
+      return replaced;
     }),
     attempts: (bank: string) => list('attempts', bank),
     session: (bank: string) => read('sessions', bank),
@@ -367,12 +403,15 @@ export function greStorage(accountId?: string) {
     mergeBankProgress: (bank: string, incomingSession: GreSession | null, incomingAttempts: readonly GreAttempt[]) =>
       transaction(['sessions', 'attempts'], 'readwrite', async ({ sessions, attempts }) => {
         const localAttempts = await result<GreAttempt[]>(attempts.getAll(range(bank)));
+        const localSession = await result<GreSession | undefined>(sessions.get(key(bank)));
+        if (accountId && await resetFor(sessions, bank)) {
+          return { session: localSession ?? null, attempts: localAttempts, pendingReset: true };
+        }
         const mergedAttempts = mergeAttempts(localAttempts, incomingAttempts);
         // mergeAttempts keeps unchanged local entries in order, appending new IDs.
         mergedAttempts.forEach((item, index) => {
           if (item !== localAttempts[index]) attempts.put(item, key(bank, item.questionId));
         });
-        const localSession = await result<GreSession | undefined>(sessions.get(key(bank)));
         const chosenSession = mergeSessions(localSession, incomingSession);
         if (chosenSession && chosenSession !== localSession) sessions.put(chosenSession, key(bank));
         return { session: chosenSession, attempts: mergedAttempts };

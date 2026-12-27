@@ -119,6 +119,70 @@ test('a newer unstar survives a merge even when the other device answered more q
   assert.deepEqual(mergeAttempts([expected], [previous]), [expected]);
 });
 
+test('an offline reset retries the current round, never the pre-reset cloud snapshot', async t => {
+  const current = { session: { id: 'after-clear', queue: ['reading-1'] }, attempts: [{ questionId: 'reading-1', tries: 1 }] };
+  const server = { ...index, progress: [{ bank_id: bankId, session: { id: 'old' }, attempts: [{ tries: 54 }] }] };
+  const uploads = [];
+  const confirmed = [];
+  const store = {
+    listBanks: async () => [sampleBank],
+    mergeBankProgress: async () => ({ ...current, pendingReset: true }),
+    progressForUpload: async () => ({ ...current, reset: { token: 'clear-1' } }),
+    confirmReset: async (...args) => confirmed.push(args),
+  };
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.startsWith('/api/gre/sync?')) return Response.json(server);
+    assert.equal(url, '/api/gre/progress');
+    uploads.push(JSON.parse(options.body));
+    return new Response(null, { status: uploads.length === 1 ? 503 : 200 });
+  });
+  await assert.rejects(syncGreAccount('reset', store), /同步失败/);
+  assert.deepEqual(confirmed, []);
+  await syncGreAccount('reset', store);
+  assert.deepEqual(uploads, Array(2).fill({ accountId: 'reset', bankId, ...current }));
+  assert.deepEqual(confirmed, [[bankId, 'clear-1']]);
+});
+
+test('a successful reset invalidates an older sync already in flight for the same bank', async t => {
+  const waiting = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  const store = {
+    listBanks: async () => [sampleBank],
+    mergeBankProgress: () => assert.fail('a stale remote round should not be merged'),
+    progressForUpload: async () => ({ session: null, attempts: [], reset: { token: 'clear-2' } }),
+    confirmReset: async () => {},
+  };
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('/api/gre/sync?')) {
+      waiting.resolve();
+      await proceed.promise;
+      return Response.json({ ...index, progress: [{ bank_id: bankId, session: { id: 'old' }, attempts: [] }] });
+    }
+    return Response.json({ ok: true });
+  });
+  const sync = syncGreAccount('concurrent-reset', store);
+  await waiting.promise;
+  await pushGreProgress('concurrent-reset', store, bankId);
+  proceed.resolve();
+  await sync;
+});
+
+test('replacing questions uploads the revised bundle before discarding the stale cloud report', async t => {
+  const calls = [];
+  const store = {
+    progressForUpload: async () => ({ session: null, attempts: [], reset: { token: 'replace', replaceBank: true } }),
+    bank: async () => sampleBank,
+    assetsForBank: async () => new Map(),
+    confirmReset: async (id, token) => calls.push([id, token]),
+  };
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.split('?')[0]);
+    return Response.json({ ok: true });
+  });
+  await pushGreProgress('replacement', store, bankId);
+  assert.deepEqual(calls, ['/api/gre/bank', '/api/gre/progress', [bankId, 'replace']]);
+});
+
 test('GRE writes coalesce queued snapshots per account, preserve ordering and recover after a failed upload', async (t) => {
   const firstStarted = Promise.withResolvers();
   const finishFirst = Promise.withResolvers();
@@ -134,7 +198,7 @@ test('GRE writes coalesce queued snapshots per account, preserve ordering and re
     return Response.json({ ok: true });
   });
   let step = 1;
-  const store = { session: async () => ({ index: step }), attempts: async () => [] };
+  const store = { progressForUpload: async () => ({ session: { index: step }, attempts: [] }) };
   const first = assert.rejects(pushGreProgress('a', store, bankId), /offline/);
   await firstStarted.promise;
   step = 2;

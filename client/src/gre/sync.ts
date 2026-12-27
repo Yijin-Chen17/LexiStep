@@ -8,7 +8,7 @@ interface RemoteSyncResponse {
   progress: { bank_id: string; session: GreSession | null; attempts: GreAttempt[]; updated_at: number }[];
 }
 
-const syncLocks = new Map<string, { task: Promise<void>; deleted: Set<string> }>();
+const syncLocks = new Map<string, { task: Promise<void>; deleted: Set<string>; cleared: Set<string> }>();
 interface BankWrite {
   pendingProgress: boolean;
   task: Promise<void>;
@@ -79,15 +79,17 @@ export async function pushGreBank(accountId: string | undefined, store: GreStora
   if (!accountId) return;
   const pending = readPendingDeletes(accountId);
   if (pending.includes(bank.bank_id)) writePendingDeletes(accountId, pending.filter((id) => id !== bank.bank_id));
-  return queueWrite(accountId, bank.bank_id, 'bank', async () => {
-    const assets = await store.assetsForBank(bank.bank_id);
-    const zip = await writeBundle(bank, assets);
-    await requestGre(bankPath(accountId, bank.bank_id), '题库云端同步失败。', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/zip' },
-      body: zip,
-      signal: AbortSignal.timeout(30_000),
-    });
+  return queueWrite(accountId, bank.bank_id, 'bank', () => uploadBank(accountId, store, bank));
+}
+
+async function uploadBank(accountId: string, store: GreStorage, bank: GreBank) {
+  const assets = await store.assetsForBank(bank.bank_id);
+  const zip = await writeBundle(bank, assets);
+  await requestGre(bankPath(accountId, bank.bank_id), '题库云端同步失败。', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/zip' },
+    body: zip,
+    signal: AbortSignal.timeout(30_000),
   });
 }
 
@@ -115,13 +117,23 @@ export async function pushGreDeleteBank(accountId: string | undefined, bankId: s
 export async function pushGreProgress(accountId: string | undefined, store: GreStorage, bankId: string) {
   if (!accountId) return;
   return queueWrite(accountId, bankId, 'progress', async () => {
-    const [session, attempts] = await Promise.all([store.session(bankId), store.attempts(bankId)]);
+    const { session, attempts, reset } = await store.progressForUpload(bankId);
+    if (reset?.replaceBank) {
+      const bank = await store.bank(bankId);
+      if (!bank) return;
+      await uploadBank(accountId, store, bank);
+    }
     await requestGre('progress', '刷题进度云端同步失败。', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accountId, bankId, session: session ?? null, attempts }),
       signal: AbortSignal.timeout(15_000),
     });
+    if (reset) {
+      // A concurrent sync may still be holding the snapshot from before the reset.
+      syncLocks.get(accountId)?.cleared.add(bankId);
+      await store.confirmReset(bankId, reset.token);
+    }
   });
 }
 
@@ -129,6 +141,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
   const existing = syncLocks.get(accountId);
   if (existing) return existing.task;
   const deleted = new Set(readPendingDeletes(accountId));
+  const cleared = new Set<string>();
   const task = (async () => {
     for (const bankId of [...deleted]) {
       await pushGreDeleteBank(accountId, bankId);
@@ -167,10 +180,14 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
 
     const remoteProgress = new Map(remote.progress.map((item) => [item.bank_id, item]));
     for (const bankId of localById.keys()) {
-      if (deleted.has(bankId)) continue;
+      if (deleted.has(bankId) || cleared.has(bankId)) continue;
       const serverItem = remoteProgress.get(bankId);
       const merged = await store.mergeBankProgress(bankId, serverItem?.session ?? null, serverItem?.attempts ?? []);
-      if (deleted.has(bankId)) continue;
+      if (deleted.has(bankId) || cleared.has(bankId)) continue;
+      if (merged.pendingReset) {
+        await pushGreProgress(accountId, store, bankId);
+        continue;
+      }
       const remoteAttempts = new Map(serverItem?.attempts.map((item) => [item.questionId, item]));
       const sameAttempts = remoteAttempts.size === merged.attempts.length &&
         merged.attempts.every((item) => JSON.stringify(remoteAttempts.get(item.questionId)) === JSON.stringify(item));
@@ -182,7 +199,7 @@ export async function syncGreAccount(accountId: string, store: GreStorage) {
     }
     if (readPendingDeletes(accountId).length) throw new Error('部分题库尚未从云端删除，请稍后重新同步。');
   })();
-  syncLocks.set(accountId, { task, deleted });
+  syncLocks.set(accountId, { task, deleted, cleared });
   try {
     await task;
   } finally {

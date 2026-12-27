@@ -1,6 +1,6 @@
 import '../../styles/speaking.css';
 import { element, downloadBlob } from '../dom.ts';
-import { audioExtension, clock, parts, prompts, timing } from './speaking.ts';
+import { answerOutcome, audioExtension, clock, parts, prompts, timing } from './speaking.ts';
 import type { Prompt } from './speaking.ts';
 import { loadAttempts, saveAttempt, deleteAttempt, updateNote, loadAudio } from './history.ts';
 import type { Attempt } from './history.ts';
@@ -74,6 +74,7 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
   const filter = element<HTMLInputElement>(root, '#sp-filter');
   const list = element(root, '#sp-list');
   const temporary = new Map<string, Blob | undefined>();
+  const noteDrafts = new Map<string, string>();
   const urls = new Map<string, string>();
   let current = prompts[0];
   let visible = 5;
@@ -235,28 +236,29 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
     else void complete();
   }
 
-  async function complete(audio?: Blob) {
-    if (signal.aborted) return;
-    const interrupted = mode === 'answering';
-    if (interrupted) {
+  async function complete(audio?: Blob, recorderInterrupted = false) {
+    // A user-requested stop releases the microphone immediately. The browser
+    // can deliver its final audio after navigation, so finish the local save.
+    if (signal.aborted && mode !== 'finishing') return;
+    const interrupted = recorderInterrupted || mode === 'answering';
+    if (mode === 'answering') {
       elapsed = timing(started, duration, Date.now()).elapsed;
       window.clearInterval(timer);
       mode = 'finishing';
       controls();
     }
-    const missing = !!mic && !audio;
+    const { missing, counted } = answerOutcome(elapsed, !!mic, interrupted, audio);
     mic = undefined;
     stopRecording = undefined;
     const item: Attempt = {
       owner, id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), prompt: { ...current },
       at: Date.now(), seconds: elapsed, bytes: audio?.size ?? 0, note: '',
     };
-    const counted = !missing && !interrupted && elapsed >= 10;
     if (counted) ctx.record(elapsed);
-    attempts.unshift(item);
     try { await saveAttempt(item, audio); }
     catch { temporary.set(item.id, audio); }
     if (signal.aborted) return;
+    attempts.unshift(item);
     visible = 5;
     renderHistory();
     daily();
@@ -265,7 +267,8 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
     phase.textContent = '本次作答 ' + clock(elapsed);
     message.textContent = (interrupted ? '麦克风已中断。' : '') + (missing ? '未取得有效录音。' : '')
       + (counted ? '已达标。' : elapsed < 10 ? '不足 10 秒，未计入打卡。' : '未计入打卡。')
-      + (temporary.has(item.id) ? '仅本页保留，请及时下载。' : audio ? '可在下方回听，或再录一次。' : '已记录练习时间。');
+      + (temporary.has(item.id) ? (audio ? '仅本页保留，请及时下载。' : '本次记录仅在本页保留。')
+        : audio ? '可在下方回听，或再录一次。' : '已记录练习时间。');
   }
 
   async function start(kind: 'prepare' | 'record' | 'timed') {
@@ -281,8 +284,18 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
       mode = 'requesting';
       controls();
       try {
-        const end = await startRecording(request.signal, blob => void complete(blob));
-        if (request.signal.aborted) return;
+        const end = await startRecording(request.signal, (blob, interrupted) => {
+          if (request !== mic) return;
+          if (mode === 'requesting') {
+            mic = undefined;
+            mode = 'ready';
+            controls();
+            message.textContent = '麦克风启动中断，请重试或选择只计时。';
+            return;
+          }
+          void complete(blob, interrupted);
+        });
+        if (request.signal.aborted || request !== mic) return;
         stopRecording = end;
       } catch (error) {
         if (request.signal.aborted) return;
@@ -331,7 +344,7 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
       try {
         const blob = temporary.get(item.id) ?? await loadAudio(item);
         if (!blob) throw new Error();
-        if (!row.isConnected) return;
+        if (signal.aborted || !row.isConnected) return;
         if (exporting) return downloadBlob(blob, `speaking-part${item.prompt.part}-${item.at}.${audioExtension(blob.type)}`);
         if (mode !== 'ready' || urls.has(item.id)) return;
         const audio = document.createElement('audio');
@@ -357,22 +370,35 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
     download.onclick = () => void access(true);
     const note = element<HTMLTextAreaElement>(row, 'textarea');
     const summary = element(row, 'summary');
-    note.value = item.note;
+    note.value = noteDrafts.get(item.id) ?? item.note;
+    const details = element<HTMLDetailsElement>(row, 'details');
+    details.open = noteDrafts.has(item.id);
+    note.oninput = () => {
+      if (note.value === item.note) noteDrafts.delete(item.id);
+      else noteDrafts.set(item.id, note.value);
+    };
     summary.textContent = item.note ? '查看复盘备注' : '添加复盘备注';
-    element(row, 'details button').onclick = async () => {
-      const value = note.value.trim();
+    const save = element<HTMLButtonElement>(row, 'details button');
+    save.onclick = async () => {
+      const draft = note.value;
+      const value = draft.trim();
+      save.disabled = note.disabled = true;
       try {
         if (!temporary.has(item.id)) await updateNote(item, value);
         item.note = value;
+        if (noteDrafts.get(item.id) === draft) noteDrafts.delete(item.id);
+        note.value = value;
         summary.textContent = value ? '查看复盘备注' : '添加复盘备注';
-        element<HTMLDetailsElement>(row, 'details').open = false;
-      } catch { warning.textContent = '备注保存失败，请先复制文字。'; }
+        details.open = false;
+      } catch { warning.textContent = '备注保存失败，记录可能已在其他窗口修改。请先复制文字，再刷新重试。'; }
+      finally { save.disabled = note.disabled = false; }
     };
     element(row, '.sp-delete').onclick = async () => {
       if (!confirm('删除本次练习、备注和录音？已记录的打卡次数将保留。')) return;
       try {
         if (!temporary.has(item.id)) await deleteAttempt(item);
         temporary.delete(item.id);
+        noteDrafts.delete(item.id);
         attempts = attempts.filter(a => a.id !== item.id);
         renderHistory();
       } catch { warning.textContent = '删除失败，请重试。'; }
@@ -386,7 +412,9 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
     const size = attempts.reduce((sum, a) => sum + a.bytes, 0);
     const storage = size < 1048576 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1048576).toFixed(1)} MB`;
     element(root, '#sp-size').textContent = `共 ${attempts.length} 次 · 录音合计 ${storage}`;
-    warning.textContent = temporary.size ? '部分记录仅在本页可用，请在离开前下载录音。' : loadFailed ? '无法读取浏览器历史，仍可练习。' : '';
+    warning.textContent = temporary.size
+      ? '部分记录仅在本页可用。' + ([...temporary.values()].some(Boolean) ? '请在离开前下载录音。' : '')
+      : loadFailed ? '无法读取浏览器历史，仍可练习。' : '';
     list.replaceChildren(...rows.slice(0, visible).map(historyRow));
     if (!rows.length) list.textContent = '暂无记录。完成一次作答后，可以在这里对比重练前后的表现。';
     button('more').hidden = rows.length <= visible;
@@ -397,19 +425,23 @@ export async function mountSpeaking(view: HTMLElement, ctx: Context) {
   function cleanup() {
     stopReading();
     window.clearInterval(timer);
-    mic?.abort();
+    if (mode !== 'finishing') mic?.abort();
     clearPlayers();
   }
   signal.addEventListener('abort', cleanup, { once: true });
   window.addEventListener('pagehide', () => {
     cleanup();
+    if (mode === 'finishing') return;
     mode = 'ready';
     mic = undefined;
     stopRecording = undefined;
     controls();
     renderHistory();
   }, { signal });
-  document.addEventListener('visibilitychange', tick, { signal });
+  document.addEventListener('visibilitychange', () => {
+    tick();
+    if (!document.hidden) daily();
+  }, { signal });
   daily();
   showPrompt(current);
   renderHistory();

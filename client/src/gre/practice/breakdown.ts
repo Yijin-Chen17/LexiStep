@@ -7,17 +7,33 @@ function score(correct: number, count: number) {
   return count ? `${correct} / ${count}（${Math.round(correct * 100 / count)}%）` : '—';
 }
 
+export function answerStats(session: GreSession, ids = session.queue) {
+  const answers = session.answers ?? {};
+  const first = { answered: 0, correct: 0 };
+  const repeat = { answered: 0, correct: 0 };
+  let answered = 0;
+  let correct = 0;
+  for (const id of ids) {
+    const answer = Object.hasOwn(answers, id) && answers[id];
+    if (!answer) continue;
+    answered++;
+    if (answer.correct) correct++;
+    if (typeof answer.repeat !== 'boolean') continue;
+    const subset = answer.repeat ? repeat : first;
+    subset.answered++;
+    if (answer.correct) subset.correct++;
+  }
+  return { answered, correct, first, repeat, unknown: answered - first.answered - repeat.answered };
+}
+
 export function showBreakdown(host: HTMLElement, session: GreSession) {
-  const answers = Object.values(session.answers ?? {});
+  const { answered, first, repeat, unknown } = answerStats(session);
   const exam = session.exam;
-  const first = answers.filter(item => item.repeat === false);
-  const repeat = answers.filter(item => item.repeat === true);
-  const unknown = answers.length - first.length - repeat.length;
   const total = session.queue.length;
   host.innerHTML = `<div class="gre-report-metrics">
-    <div>完成率<strong>${total ? Math.round(answers.length * 100 / total) : 0}%</strong></div>
-    <div>首次作答 · 正确 / 已答<strong>${score(first.filter(r => r.correct).length, first.length)}</strong></div>
-    <div>重复练习 · 正确 / 已答<strong>${score(repeat.filter(r => r.correct).length, repeat.length)}</strong></div>
+    <div>完成率<strong>${total ? Math.round(answered * 100 / total) : 0}%</strong></div>
+    <div>首次作答 · 正确 / 已答<strong>${score(first.correct, first.answered)}</strong></div>
+    <div>重复练习 · 正确 / 已答<strong>${score(repeat.correct, repeat.answered)}</strong></div>
   </div>`;
   if (unknown) {
     const hint = document.createElement('p');
@@ -33,14 +49,14 @@ export function showBreakdown(host: HTMLElement, session: GreSession) {
   const body = table.createTBody();
   exam.sections.forEach((section, index) => {
     const issue = section.subject === 'issue';
-    const rows = section.ids.map(id => session.answers?.[id]).filter(Boolean);
+    const stats = answerStats(session, section.ids);
     const line = body.insertRow();
     const name = document.createElement('th');
     name.scope = 'row';
     name.textContent = sectionName(exam, index);
     line.append(name);
-    line.insertCell().textContent = issue ? `${essayWords(exam.essay)} 词` : `${rows.length} / ${section.ids.length}`;
-    line.insertCell().textContent = issue ? '未评分' : score(rows.filter(r => r?.correct).length, rows.length);
+    line.insertCell().textContent = issue ? `${essayWords(exam.essay)} 词` : `${stats.answered} / ${section.ids.length}`;
+    line.insertCell().textContent = issue ? '未评分' : score(stats.correct, stats.answered);
     line.insertCell().textContent = formatDuration(section.usedMs) + ' / ' + formatDuration(section.seconds * 1000);
   });
   host.append(table);

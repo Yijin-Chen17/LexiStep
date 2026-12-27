@@ -112,6 +112,25 @@ function formatDurationText(ms: number) {
   return `${m} 分 ${String(s).padStart(2, '0')} 秒`;
 }
 
+function checkinQuizResults(snapshot: StudySnapshot, date: string, terms: readonly VocabularyWord[]) {
+  const saved = snapshot.quiz;
+  if (!isRecord(saved) || saved.date !== date || !isRecord(saved.round)) return [];
+  const { queue, results } = saved.round;
+  if (!Array.isArray(results)) return [];
+  // Deleting a deck leaves the saved quiz untouched until it is reopened. Some
+  // dashboard callers skip loading word definitions, so fall back to stored IDs.
+  const ids = new Set(terms.map(word => word.id));
+  if (Array.isArray(queue) && !ids.size) {
+    for (const deck of Object.values(snapshot.decks)) {
+      if (!isRecord(deck) || !isRecord(deck.learnedToday) || deck.learnedToday.date !== date ||
+          !Array.isArray(deck.learnedToday.ids)) continue;
+      for (const id of deck.learnedToday.ids) if (typeof id === 'string') ids.add(id);
+    }
+  }
+  return results.filter((value, i): value is boolean =>
+    typeof value === 'boolean' && (!Array.isArray(queue) || ids.has(queue[i])));
+}
+
 export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number, learnedTodayTerms: readonly VocabularyWord[], now = Date.now()) {
   const day = dailyProgress(snapshot, now);
   const gre = greDailyForDate(snapshot, day.date);
@@ -123,9 +142,7 @@ export function evaluateCheckin(snapshot: StudySnapshot, dueReviewsCount: number
   const speaking = Math.max(snapshot.speakingHistory?.[day.date] ?? 0, existing?.speaking ?? 0);
   const eligible = vocabDone || greDone || speaking > 0;
 
-  const quiz = isRecord(snapshot.quiz) && snapshot.quiz.date === day.date && isRecord(snapshot.quiz.round)
-    ? snapshot.quiz.round : null;
-  const quizResults = quiz && Array.isArray(quiz.results) ? quiz.results.filter((v): v is boolean => typeof v === 'boolean') : [];
+  const quizResults = checkinQuizResults(snapshot, day.date, learnedTodayTerms);
   const quizTotal = quizResults.length;
   const quizCorrect = quizResults.filter(Boolean).length;
 

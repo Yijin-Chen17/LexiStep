@@ -8,14 +8,18 @@
   },
   "scripts": {
     "init:admin": "node scripts/init-admin.mjs",
-    "prestart": "npm run build",
+    "prestart": "node --max-old-space-size=192 scripts/build-client.mjs --if-needed",
     "start": "node serve.js",
     "dev:api": "node serve.js --api-only",
     "dev:client": "vite --config client/vite.config.ts",
     "typecheck": "tsc --project client/tsconfig.json",
-    "build": "npm run typecheck && vite build --config client/vite.config.ts",
-    "pretest": "npm run build",
+    "build": "node --max-old-space-size=192 scripts/build-client.mjs --check",
+    "build:release": "npm run typecheck && node --max-old-space-size=192 scripts/build-client.mjs --publish",
+    "build:server": "node --max-old-space-size=192 scripts/build-client.mjs --if-needed",
+    "pack:server": "npm run build && node scripts/pack-server.mjs && node scripts/check-server-pack.mjs",
+    "pretest": "npm run typecheck && node --max-old-space-size=192 scripts/build-client.mjs",
     "test": "node --test",
+    "check:browser": "npm run build && node scripts/check-browser.mjs",
     "check:pdf": "node scripts/check-gre-pdf.mjs"
   },
   "dependencies": {

@@ -14,7 +14,9 @@ npm start
 
 `npm run init:admin` 会提示输入两次密码，输入时不显示字符。首次创建的管理员用户名为 `admin`。已有管理员的密码不会改变。以后直接运行 `npm start` 即可。账号、已同步的学习记录与题包保存在 `.lexistep/accounts.sqlite`，请妥善备份。详见[账号与公共资料管理](docs/account-administration.md)和[服务器部署](docs/server-deployment.md)。
 
-`npm start` 会先检查 TypeScript 并构建前端，再启动服务。打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。如果端口已被占用，可在 macOS 或 Linux 上运行 `LEXISTEP_PORT=4174 npm start`，再访问终端显示的地址。浏览器按地址保存进度，日常使用时请保持同一个地址。
+源码版 `npm start` 只在前端源码、依赖锁文件或产物变化时构建。完整类型检查保留在 `npm run build` 和 `npm test`。打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。如果端口已被占用，可在 macOS 或 Linux 上运行 `LEXISTEP_PORT=4174 npm start`，再访问终端显示的地址。浏览器按地址保存进度，日常使用时请保持同一个地址。
+
+**2 核 2 GB 服务器可继续用 `bash deploy.sh` 或 `deploy-lexistep` 自动更新。** 部署时复用已安装的依赖，校验并解压仓库中的前端包。改动前端后，在开发机运行 `npm run build:release`，将 `release/frontend.tar.gz` 与源码一同提交。详见[自动部署与故障排查](docs/server-deployment.md)。
 
 顶栏的外观菜单支持浅色、深色和跟随系统。手动选择后，当前浏览器会记住设置。
 
@@ -133,6 +135,8 @@ npm run dev:client
 ## 验证
 
 运行 `npm test` 执行类型检查、生产构建和自动化测试，覆盖词汇与账号、GRE 导入与同步、静态资源缓存等。验证码测试使用模拟发信。运行 `npm run check:pdf` 检查仓库中的 9 页样例，或运行 `npm run check:pdf -- 路径/文件.pdf` 查看自选文件的识别统计。
+
+运行 `npm run check:browser` 可在本机无头 Chrome 或 Chromium 中验证 GRE 三种模式、词汇练习、口语录音、打卡、账号隔离与断网重连。脚本会构建前端，使用独立临时浏览器配置、模拟麦克风和内存数据库，不需要启动日常服务。浏览器安装在其他位置时，用环境变量 `CHROME_PATH` 指定可执行文件。
 
 - [项目评估与验证结果](docs/project-review.md)
 - [分板块功能检查与验证步骤](docs/feature-review.md)

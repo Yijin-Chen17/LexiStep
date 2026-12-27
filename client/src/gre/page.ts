@@ -388,7 +388,7 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
         const note = document.createElement('p');
         note.className = 'gre-help';
         note.textContent = JSON.stringify(existing.questions) !== JSON.stringify(bank.questions)
-          ? '更新题目会清除当前练习或上轮报告，保留各题的作答和收藏记录。'
+          ? '更新题目会清除当前练习、历史报告和作文，保留各题的作答和收藏记录。请先下载需要的作文。'
           : '更新题包会替换此题库的名称和图片，既有作答记录会保留。';
         summary.append(note);
       }
@@ -399,8 +399,8 @@ function importForm(view: HTMLElement, { store, navigate, signal, accountId }: G
       confirm.addEventListener('click', async () => {
         confirm.disabled = true;
         try {
-          await store.importBank(bank, assets, existing);
-          void pushGreBank(accountId, store, bank).catch(() => {});
+          const replaced = await store.importBank(bank, assets, existing);
+          void (replaced ? pushGreProgress(accountId, store, bank.bank_id) : pushGreBank(accountId, store, bank)).catch(() => {});
           if (!signal.aborted) navigate(`gre/bank/${bank.bank_id}`);
         } catch (error) {
           status.textContent = errorMessage(error);
@@ -656,11 +656,13 @@ async function bankPage(view: HTMLElement, context: GreScreenContext & { bank: G
 
   // Clear history
   view.querySelector('#gre-clear-history')?.addEventListener('click', async () => {
-    if (!window.confirm(`清空「${bank.title}」的所有做题进度、错题和收藏记录？题库本身会保留。`)) return;
+    if (!window.confirm(`清空「${bank.title}」的所有做题进度、历史报告、作文、错题和收藏记录？题库本身会保留。`)) return;
     try {
       await store.clearBankHistory(bank.bank_id);
-      await pushGreProgress(accountId, store, bank.bank_id).catch(() => {});
-      if (!signal.aborted) await bankPage(view, { ...context, bank });
+      const synced = await pushGreProgress(accountId, store, bank.bank_id).then(() => true, () => false);
+      if (signal.aborted) return;
+      await bankPage(view, { ...context, bank });
+      if (!synced && !signal.aborted) element(view, '#gre-bank-error').textContent = '本机记录已清空，云端尚未同步。恢复连接后将重试。';
     } catch (cause) {
       error.textContent = errorMessage(cause);
     }

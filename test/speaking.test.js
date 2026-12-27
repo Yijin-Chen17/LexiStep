@@ -4,7 +4,7 @@ import { createSnapshot, parseSnapshot } from '../shared/study-snapshot.ts';
 import { activitySummary } from '../client/src/app/activity.ts';
 import { evaluateCheckin, recordSpeaking } from '../client/src/app/checkin.ts';
 import { guestImport } from '../client/src/app/account-progress.ts';
-import { audioExtension, clock, parts, prompts, timing } from '../client/src/ielts/speaking.ts';
+import { answerOutcome, audioExtension, clock, parts, prompts, timing } from '../client/src/ielts/speaking.ts';
 import { startRecording } from '../client/src/ielts/recorder.ts';
 
 test('each topic supports all three parts and has a cue card', () => {
@@ -28,6 +28,21 @@ test('timer uses absolute elapsed seconds even after a delayed tick', () => {
   assert.equal(clock(9), '00:09');
   assert.equal(audioExtension('audio/mp4;codecs=mp4a.40.2'), 'm4a');
   assert.equal(audioExtension('audio/webm;codecs=opus'), 'webm');
+});
+
+test('timed and recorded answers cross the threshold at 10 seconds and exclude interrupted or missing audio', () => {
+  const start = 60_000;
+  const elapsed = delta => timing(start, 30, start + delta).elapsed;
+  const audio = new Blob(['recording']);
+  for (const recording of [true, false]) {
+    const blob = recording ? audio : undefined;
+    assert.equal(answerOutcome(elapsed(9_999), recording, false, blob).counted, false);
+    assert.equal(answerOutcome(elapsed(10_000), recording, false, blob).counted, true);
+    assert.equal(answerOutcome(elapsed(45_000), recording, false, blob).counted, true);
+  }
+  assert.deepEqual(answerOutcome(30, true, true, audio), { counted: false, missing: false });
+  assert.deepEqual(answerOutcome(30, true, false), { counted: false, missing: true });
+  assert.deepEqual(answerOutcome(30, true, false, new Blob()), { counted: false, missing: true });
 });
 
 test('cancelled permission releases any stream granted later without starting a recording', async () => {

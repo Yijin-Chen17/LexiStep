@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withArchive } from '../client/src/gre/practice/archive.ts';
-import { examSubmission, examUpdate, mergeSessions, sessionWithNote } from '../client/src/gre/storage.ts';
+import { examSubmission, examUpdate, mergeSessions, normalizeSession, sessionWithNote } from '../client/src/gre/storage.ts';
 
 function round(id, updatedAt, options = {}) {
   return {
@@ -122,6 +122,19 @@ test('archives merge by round ID, retain completed reports, and never recursivel
   }
   const resumed = withArchive(round('prior', 5, { completed: false }), prior);
   assert.deepEqual(resumed.archive.map(item => item.id), ['report']);
+});
+
+test('old sync data cannot add removed questions to the answer sheet or break an active draft', () => {
+  const current = normalizeSession({
+    id: 'old', queue: ['a', 'b'], index: 1, answers: { removed: { correct: true } },
+    records: [{ questionId: 'a', correct: true }, null, { questionId: 'removed', correct: true }],
+    selections: { b: {}, removed: ['unused'] }, selection: ['valid'],
+  });
+  assert.deepEqual(Object.keys(current.answers), ['a']);
+  assert.deepEqual({ ...current.selections }, { b: ['valid'] });
+  assert.deepEqual(normalizeSession({ ...current, selection: null }).selection, []);
+  const remote = { ...current, archive: [null], updatedAt: 1 };
+  assert.equal(mergeSessions({ ...current, updatedAt: 2, exam: {} }, remote).updatedAt, 2);
 });
 
 test('submitted exams cannot be reopened by a later autosave and archive budgets count UTF-8 bytes', () => {

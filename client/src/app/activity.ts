@@ -1,6 +1,7 @@
 import type { DailyCheckin, StudySnapshot } from '../../../shared/study-snapshot.ts';
 import { element } from '../dom.ts';
 import { studyDay } from '../vocabulary/review.ts';
+import { wordCountsForDate } from '../vocabulary/study.ts';
 
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 
@@ -27,10 +28,8 @@ export function activitySummary(snapshot: StudySnapshot, today: string) {
   const active = new Set<string>();
   function getDay(date: string) {
     const checkin = snapshot.checkins?.[date];
-    const words = snapshot.daily?.date === date ? snapshot.daily : snapshot.history?.[date];
+    const { normal, review } = wordCountsForDate(snapshot, date);
     const gre = snapshot.greDaily?.date === date ? snapshot.greDaily : snapshot.greHistory?.[date];
-    const normal = Math.max(words?.normal ?? 0, checkin?.vocab.normal ?? 0);
-    const review = Math.max(words?.review ?? 0, checkin?.vocab.review ?? 0);
     const answered = Math.max(gre?.answered ?? 0, checkin?.gre.answered ?? 0);
     const speaking = Math.max(snapshot.speakingHistory?.[date] ?? 0, checkin?.speaking ?? 0);
     return { date, normal, review, answered, ...(speaking ? { speaking } : {}), checkin, total: normal + review, label: date.slice(5) };

@@ -6,23 +6,26 @@ function format(value: number) {
   return String(Number(value.toPrecision(12)));
 }
 
-function add(left: number, right: number) {
-  const total = left + right;
-  // Suppress cancellation noise such as 0.3 − 0.1 × 3, preserving tiny inputs.
-  return Math.abs(total) < Number.EPSILON * Math.max(Math.abs(left), Math.abs(right)) * 8 ? 0 : total;
-}
-
 // Finish each product before adding it to the running total. Only numbers and
 // the four explicit operators enter the calculation.
 function calculate(steps: Step[], last: number) {
   let sum = 0;
+  let correction = 0;
+  let smallest = Infinity;
+  // Neumaier summation preserves a small term between two large opposite terms.
+  function add(value: number) {
+    if (value) smallest = Math.min(smallest, Math.abs(value));
+    const total = sum + value;
+    correction += Math.abs(sum) >= Math.abs(value) ? (sum - total) + value : (value - total) + sum;
+    sum = total;
+  }
   let term = steps[0]?.value ?? last;
   for (const [i, step] of steps.entries()) {
     const right = steps[i + 1]?.value ?? last;
     switch (step.operator) {
       case '+':
       case '-':
-        sum = add(sum, term);
+        add(term);
         term = step.operator === '+' ? right : -right;
         break;
       case '*': term *= right; break;
@@ -32,7 +35,9 @@ function calculate(steps: Step[], last: number) {
         break;
     }
   }
-  return add(sum, term);
+  add(term);
+  const total = sum + correction;
+  return Math.abs(total) < Number.EPSILON * smallest * 8 ? 0 : total;
 }
 
 export function calculatorKey(key: string) {

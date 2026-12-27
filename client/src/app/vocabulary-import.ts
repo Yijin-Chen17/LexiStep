@@ -38,7 +38,8 @@ export function setupVocabularyImport(dialog: HTMLDialogElement, options: Vocabu
   element(form, '#import-template').onclick = options.template;
   close.onclick = () => dialog.close();
   dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); });
-  dialog.addEventListener('close', () => { selection = undefined; });
+  // A queued close event can arrive after the next file has been selected.
+  dialog.addEventListener('close', () => { if (!dialog.open) selection = undefined; });
   input.addEventListener('change', async () => {
     reset();
     const file = input.files?.[0];

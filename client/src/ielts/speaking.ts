@@ -64,6 +64,12 @@ export function timing(start: number, limit: number, now: number) {
   return { elapsed, left: limit - elapsed };
 }
 
+export function answerOutcome(seconds: number, recording: boolean, interrupted: boolean, audio?: Blob) {
+  const missing = recording && !audio?.size;
+  const counted = !missing && !interrupted && Number.isFinite(seconds) && seconds >= 10;
+  return { missing, counted };
+}
+
 export function audioExtension(type: string) {
   switch (type.split(';')[0]) {
     case 'audio/mp4': return 'm4a';

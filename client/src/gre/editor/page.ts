@@ -1,7 +1,7 @@
 import { QUESTION_TYPES } from '../../../../shared/gre-bank.ts';
 import { writeBundle } from '../bundle.ts';
 import { randomGreId } from '../crypto.ts';
-import { pushGreBank } from '../sync.ts';
+import { pushGreBank, pushGreProgress } from '../sync.ts';
 import { parseAnswerTable, splitAnswerKey, suggestQuestionBoxes, textRows } from '../importer/extract.ts';
 import { scanMixedPdf } from '../importer/mixed.ts';
 import { cropPage, openPdf, pageText, paintCrop, paintPage } from '../importer/pdf.ts';
@@ -764,10 +764,15 @@ export async function mountEditor(view: HTMLElement, { store, draft, navigate, s
       operationSignal.throwIfAborted();
       const published = new Set(result.bank.questions.map((question) => question.id));
       const removed = existing?.questions.filter((question) => !published.has(question.id)).length ?? 0;
-      if (removed && !window.confirm(`这次更新会从题库移除 ${removed} 道原有题目。继续更新吗？`)) return;
+        const changed = existing && JSON.stringify(existing.questions) !== JSON.stringify(result.bank.questions);
+        const discard = changed && await store.session(result.bank.bank_id);
+        operationSignal.throwIfAborted();
+        const warning = (removed ? `这次更新会从题库移除 ${removed} 道原有题目。` : '') +
+          (discard ? '更新题目会清除当前练习、历史报告和作文。请先下载需要的作文。' : '');
+        if (warning && !window.confirm(warning + '继续更新吗？')) return;
       $<HTMLButtonElement>('#gre-cancel').hidden = true;
-      await store.importBank(result.bank, result.assets, existing);
-      void pushGreBank(accountId, store, result.bank).catch(() => {});
+      const replaced = await store.importBank(result.bank, result.assets, existing);
+      void (replaced ? pushGreProgress(accountId, store, result.bank.bank_id) : pushGreBank(accountId, store, result.bank)).catch(() => {});
       if (!signal.aborted) navigate(`gre/bank/${result.bank.bank_id}`);
     } else if (mode === 'shared') {
       show('正在打包并发布到公共资料库…');

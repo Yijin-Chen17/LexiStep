@@ -6,7 +6,7 @@ export function loadMailConfig(root = new URL('../', import.meta.url)) {
   const yamlFile = new URL('config.yaml', root);
   const jsonFile = new URL('config.json', root);
   if (!existsSync(yamlFile) && !existsSync(jsonFile)) {
-    copyFileSync(new URL('config.example.yaml', root), yamlFile);
+    copyFileSync(new URL('../config.example.yaml', import.meta.url), yamlFile);
     chmodSync(yamlFile, 0o600);
   }
   const data = existsSync(yamlFile) ? parse(readFileSync(yamlFile, 'utf8')) : JSON.parse(readFileSync(jsonFile, 'utf8'));

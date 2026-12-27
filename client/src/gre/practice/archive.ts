@@ -21,7 +21,8 @@ function reportOnly(session: GreSession) {
 export function withArchive(active: GreSession, displaced?: GreSession): GreSession {
   const candidates = new Map<string, GreSession>();
   function include(report: GreSession) {
-    if (!report?.completed || !report.id || report.id === active.id || !Array.isArray(report.queue)) return;
+    if (report?.completed !== true || typeof report.id !== 'string' || !report.id ||
+        report.id === active.id || !Array.isArray(report.queue)) return;
     const prior = candidates.get(report.id);
     if (!prior || (report.updatedAt ?? 0) > (prior.updatedAt ?? 0)) candidates.set(report.id, report);
   }
@@ -41,7 +42,8 @@ export function withArchive(active: GreSession, displaced?: GreSession): GreSess
     bytes += size;
     if (archive.length === maxReports) break;
   }
-  if (archive.length === (active.archive?.length ?? 0) && archive.every((item, index) => active.archive?.[index] === item)) {
+  if (!archive.length && active.archive === undefined) return active;
+  if (Array.isArray(active.archive) && archive.length === active.archive.length && archive.every((item, index) => active.archive?.[index] === item)) {
     return active;
   }
   return { ...active, archive };

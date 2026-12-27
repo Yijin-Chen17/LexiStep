@@ -43,6 +43,13 @@ test('calculator allows correcting entries, replacing operators, and clearing a 
   assert.equal(enter('1234567890123').display, '123456789012');
 });
 
+test('calculator preserves small terms when large numbers cancel on either side', () => {
+  assert.equal(enter('999999999999+.001-999999999999=').display, '0.001');
+  assert.equal(enter('.001-999999999999+999999999999=').display, '0.001');
+  assert.equal(enter('999999999999-1/100000-999999999999=').display, '-0.00001');
+  assert.equal(enter('0.1+0.2-0.3=').display, '0');
+});
+
 test('calculator reports domain errors and recovers without carrying invalid values forward', () => {
   for (const input of ['3/0=', '9±√']) {
     const result = enter(input);

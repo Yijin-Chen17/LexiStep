@@ -3,5 +3,7 @@
 .env.*
 node_modules/
 client/dist/
+client/.dist-*/
+output/lexistep-server.tar.gz
 config.yaml
 config.json

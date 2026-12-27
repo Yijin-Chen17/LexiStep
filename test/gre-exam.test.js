@@ -6,6 +6,7 @@ import { normalizeSession } from '../client/src/gre/storage.ts';
 import { sampleBank } from '../client/src/gre/sample.ts';
 import { mockBank } from '../client/src/gre/mock/bank.ts';
 import { readBundle, writeBundle } from '../client/src/gre/bundle.ts';
+import { gradeQuestion } from '../shared/gre-bank.ts';
 
 function start(query = 'kind=mock&short=1') {
   const plan = buildExamPlan(sampleBank.questions, new Map(), 'all', new URLSearchParams(query));
@@ -82,6 +83,65 @@ test('multi-blank answers require one choice per blank and may be cleared', () =
   assert.equal(responseState(q, ['a', 'b']), '未完成');
   assert.equal(responseState(q, ['a', 'd']), '已答');
   assert.equal(responseState(q, []), '未答');
+});
+
+test('answer sheet agrees with grading for every choice subset and ignores stale or duplicated options', () => {
+  const questions = new Map(mockBank.questions.map(q => [q.id, q]));
+  for (const q of questions.values()) {
+    for (let mask = 0; mask < 2 ** q.options.length; mask++) {
+      const ids = q.options.filter((_, i) => mask & (1 << i)).map(o => o.id);
+      const state = responseState(q, ids);
+      if (state === '已答') assert.doesNotThrow(() => gradeQuestion(q, ids), q.id);
+      else assert.throws(() => gradeQuestion(q, ids), q.id);
+    }
+    assert.equal(responseState(q, ['obsolete', ...q.answer.slice(1)]), '未完成', q.id);
+    assert.equal(responseState(q, [q.answer[0], q.answer[0]]), '未完成', q.id);
+  }
+  const [valid, stale] = [...questions.values()];
+  const session = { queue: [stale.id, valid.id], selections: {
+    [stale.id]: ['obsolete', ...stale.answer.slice(1)], [valid.id]: valid.answer.toReversed(),
+  } };
+  assert.deepEqual(examFeedback(session, questions).map(r => [r.questionId, r.correct]), [[valid.id, true]]);
+});
+
+test('every mock deadline is exclusive and repeated starts never inherit another round’s elapsed time', () => {
+  const plan = buildExamPlan(sampleBank.questions, new Map(), 'all', new URLSearchParams('kind=mock&short=1'));
+  const queue = plan.sections.flatMap(s => s.ids);
+  const deadlines = [300000, 420000, 540000, 660000, 780000];
+  for (const deadline of deadlines) {
+    for (const now of [deadline, deadline + 1]) {
+      const exam = beginExam(plan, null, 0);
+      const session = { exam, queue, index: 0 };
+      const index = deadlines.indexOf(deadline) + 1;
+      assert.equal(advanceExam(session, now), index < deadlines.length ? 'continue' : 'submit');
+      trackTime(session, now);
+      assert.equal(exam.section, Math.min(index, deadlines.length - 1));
+      assert.equal(exam.deadline, deadlines[exam.section]);
+      assert.equal(session.elapsedMs, Math.min(now, deadlines.at(-1)));
+      assert.equal(Object.values(session.pendingTimes).reduce((a, b) => a + b, 0), session.elapsedMs - deadlines[0]);
+    }
+  }
+  assert.ok(plan.sections.every(s => s.usedMs === undefined));
+});
+
+test('ordinary JSON maps preserve valid question IDs, monotonic durations and read-only completed rounds', () => {
+  const queue = ['constructor', 'toString'];
+  const exam = beginExam({ kind: 'timed', shortened: false, sections: [
+    { subject: 'mixed', ids: queue, seconds: 60 },
+  ] }, null, 0);
+  const session = { queue, index: 0, exam, pendingTimes: {}, selections: {} };
+  assert.equal(selectQuestion(session, 'toString', 1000), true);
+  assert.deepEqual(session.selection, []);
+  trackTime(session, 800);
+  trackTime(session, 2000);
+  assert.deepEqual(session.pendingTimes, { constructor: 1000, toString: 1000 });
+  const questions = new Map(queue.map(id => [id, { ...sampleBank.questions[0], id }]));
+  assert.deepEqual(examFeedback(session, questions), []);
+  session.completed = true;
+  const saved = structuredClone(session);
+  assert.equal(selectQuestion(session, 'constructor', 3000), false);
+  trackTime(session, 3000);
+  assert.deepEqual(session, saved);
 });
 
 test('bundled practice set supports a complete five-section exam and ZIP round-trip', async () => {

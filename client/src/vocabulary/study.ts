@@ -54,6 +54,16 @@ export function createProgress(): VocabularyProgress {
 let dateFormatter: Intl.DateTimeFormat | undefined;
 let formatterZone: string | undefined;
 
+export function wordCountsForDate(snapshot: StudySnapshot, date: string) {
+  const daily = snapshot.daily?.date === date ? snapshot.daily : null;
+  const history = snapshot.history?.[date];
+  const proof = snapshot.checkins?.[date]?.vocab;
+  return {
+    normal: Math.max(daily?.normal ?? 0, history?.normal ?? 0, proof?.normal ?? 0),
+    review: Math.max(daily?.review ?? 0, history?.review ?? 0, proof?.review ?? 0),
+  };
+}
+
 export function dailyProgress(snapshot: StudySnapshot, now: Date | number = new Date()): DailyStudy {
   const timeZone = snapshot.plan?.timeZone;
   if (!dateFormatter || formatterZone !== timeZone) {
@@ -61,7 +71,7 @@ export function dailyProgress(snapshot: StudySnapshot, now: Date | number = new 
     formatterZone = timeZone;
   }
   const date = dateFormatter.format(now);
-  return snapshot.daily?.date === date ? snapshot.daily : { date, normal: 0, review: 0 };
+  return { date, ...wordCountsForDate(snapshot, date) };
 }
 
 export function dailyAllowance(snapshot: StudySnapshot, kind: PracticeKind, now?: number) {
@@ -117,13 +127,20 @@ export function initializeReviewHistory(snapshot: StudySnapshot, progress: Vocab
 }
 
 function recordDailyHistory(snapshot: StudySnapshot, nextDaily: DailyStudy) {
-  snapshot.daily = nextDaily;
   if (/^\d{4}-\d{2}-\d{2}$/.test(nextDaily.date)) {
-    const entries = Object.entries({ ...(snapshot.history ?? {}), [nextDaily.date]: { normal: nextDaily.normal, review: nextDaily.review } })
+    const history = { ...snapshot.history };
+    const previous = snapshot.daily;
+    // Older snapshots may only have the latest daily total, with no history entry.
+    if (previous && previous.date !== nextDaily.date && (previous.normal || previous.review)) {
+      history[previous.date] = wordCountsForDate(snapshot, previous.date);
+    }
+    history[nextDaily.date] = { normal: nextDaily.normal, review: nextDaily.review };
+    const entries = Object.entries(history)
       .sort(([a], [b]) => a.localeCompare(b))
       .slice(-HISTORY_LIMIT);
     snapshot.history = Object.fromEntries(entries);
   }
+  snapshot.daily = nextDaily;
 }
 
 export function settleDailyQuestion(snapshot: StudySnapshot, progress: VocabularyProgress, kind: PracticeKind, roundId: string, index: number, now = Date.now()) {

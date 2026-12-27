@@ -2,6 +2,7 @@ import { readFileSync, mkdirSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { createAccountApi } from '../server/accounts.js';
+import { dataDirectory } from '../server/paths.js';
 
 async function readPassword() {
   if (!process.stdin.isTTY) return readFileSync(0, 'utf8').replace(/\r?\n$/, '');
@@ -21,11 +22,10 @@ async function readPassword() {
 
 const password = await readPassword();
 if (!password) throw new Error('管理员初始密码不能为空。');
-const directory = new URL('../.lexistep/', import.meta.url);
-mkdirSync(directory, { recursive: true, mode: 0o700 });
+mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
 let created = false;
 const api = createAccountApi({
-  database: fileURLToPath(new URL('accounts.sqlite', directory)),
+  database: fileURLToPath(new URL('accounts.sqlite', dataDirectory)),
   adminPassword: password,
   onAdminCreated: () => { created = true; },
 });

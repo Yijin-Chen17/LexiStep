@@ -4,6 +4,8 @@ import { createSnapshot, parseSnapshot } from '../shared/study-snapshot.ts';
 import { activitySummary, calendarMonth } from '../client/src/app/activity.ts';
 import { checkinStreak, evaluateCheckin, recordGreDaily } from '../client/src/app/checkin.ts';
 import { guestImport } from '../client/src/app/account-progress.ts';
+import { createProgress, dailyAllowance, dailyProgress, settleDailyQuestion, startRound } from '../client/src/vocabulary/study.ts';
+import { readVocabulary } from '../client/src/vocabulary/vocabulary.ts';
 
 function plan() {
   return { ...createSnapshot(), plan: { timeZone: 'Asia/Shanghai', newWords: 5, reviews: 3, mode: 'text' }, greGoal: 2 };
@@ -43,6 +45,38 @@ test('a previous GRE day survives midnight and reload even without a check-in', 
   assert.equal(activitySummary(saved, '2028-03-03').streak, 0);
   assert.equal(checkinStreak(saved.checkins, '2028-03-01'), 1);
   assert.equal(guestImport({ ...plan(), greHistory: saved.greHistory }, saved), null);
+});
+
+test('the first word after midnight preserves a legacy daily total in the activity calendar', () => {
+  const snapshot = plan();
+  snapshot.daily = { date: '2028-02-29', normal: 3, review: 1 };
+  const progress = snapshot.decks.gre = createProgress();
+  const round = startRound(progress, 'normal', { eligible: [{ id: 'alpha' }] }, 'midnight');
+  round.feedback = { source: 'text', automatic: true, manual: null, selected: null };
+  assert.ok(settleDailyQuestion(snapshot, progress, 'normal', round.id, 0, midnight));
+  const saved = restore(snapshot);
+  const calendar = activitySummary(saved, '2028-03-01');
+  assert.equal(calendar.streak, 2);
+  assert.equal(calendar.getDay('2028-02-29').total, 4);
+  assert.equal(calendar.getDay('2028-03-01').total, 1);
+  assert.deepEqual(saved.history['2028-02-29'], { normal: 3, review: 1 });
+});
+
+test('returning to a previous study date respects the totals recorded in history and certificates', () => {
+  const snapshot = plan();
+  const date = '2028-02-29';
+  snapshot.daily = { date, normal: 5, review: 1 };
+  const proof = evaluateCheckin(snapshot, 0, [], midnight - 1).buildCheckin();
+  snapshot.checkins = { [date]: proof };
+  snapshot.history = { [date]: { normal: 3, review: 2 } };
+  snapshot.daily = { date: '2028-03-01', normal: 1, review: 0 };
+  const saved = restore(snapshot);
+  assert.deepEqual(dailyProgress(saved, midnight - 1), { date, normal: 5, review: 2 });
+  assert.equal(dailyAllowance(saved, 'normal', midnight - 1), 0);
+  assert.equal(dailyAllowance(saved, 'review', midnight - 1), 1);
+  assert.equal(dailyAllowance(saved, 'normal', midnight), 4);
+  saved.daily = { date, normal: 1, review: 0 };
+  assert.equal(activitySummary(saved, date).getDay(date).total, 7);
 });
 
 test('history is bounded, excludes invalid dates and results, and strips unrelated fields', () => {
@@ -105,6 +139,24 @@ test('a long streak can outlive the retained certificates, but a gap still break
   assert.equal(checkinStreak(checkins, '2028-03-01'), 401);
   delete checkins['2028-02-28'];
   assert.equal(checkinStreak(checkins, '2028-03-01'), 2);
+});
+
+test('check-in excludes deleted quiz words before the next quiz visit and retains earned proof results', () => {
+  const snapshot = plan();
+  const date = '2028-03-01';
+  snapshot.daily = { date, normal: 5, review: 0 };
+  snapshot.decks.gre = { learnedToday: { date, ids: ['beta'] } };
+  snapshot.quiz = { date, round: { queue: ['alpha', 'beta', 'gamma'], results: [true, false, true] } };
+  const proof = evaluateCheckin(snapshot, 0, [], midnight).buildCheckin();
+  assert.equal(proof.vocab.quizTotal, 1);
+  assert.equal(proof.vocab.quizCorrect, 0);
+  const withSamples = evaluateCheckin(snapshot, 0, readVocabulary('beta,乙'), midnight).buildCheckin();
+  assert.equal(withSamples.vocab.quizTotal, proof.vocab.quizTotal);
+  assert.equal(withSamples.vocab.quizCorrect, proof.vocab.quizCorrect);
+  snapshot.decks = {};
+  assert.equal(evaluateCheckin(snapshot, 0, [], midnight).buildCheckin().vocab.quizTotal, 0);
+  snapshot.checkins = { [date]: proof };
+  assert.deepEqual(evaluateCheckin(snapshot, 0, [], midnight).buildCheckin().vocab, proof.vocab);
 });
 
 test('a legacy certificate provides the starting total if the live GRE record was lost', () => {
